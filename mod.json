@@ -228,14 +228,6 @@
       "description": "hold an early click and drop it on the orb it would have missed",
       "default": true
     },
-    "orb-buffer-ticks": {
-      "type": "int",
-      "name": "orb buffer window",
-      "description": "how many ticks an early click waits for an orb (60 ticks = 0.25s)",
-      "default": 24,
-      "min": 1,
-      "max": 60
-    },
     "ui-title": {
       "type": "title",
       "name": "ui customization",

@@ -35,6 +35,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -320,6 +321,61 @@ namespace {
         return cleared;
     }
 
+    // alternate spam assist: two options that stack, saved as plain values
+    constexpr int SPAM_MUL_MIN_TENTHS = 10;
+    constexpr int SPAM_MUL_MAX_TENTHS = 40;
+
+    struct SpamAssist {
+        bool straightOn = false;
+        int straightHuman = 20;
+        bool cpsOn = false;
+        int cpsMulTenths = 20;
+        int cpsHuman = 20;
+        bool loaded = false;
+
+        struct Event {
+            int tick;
+            bool isDown;
+            bool isStraightRelease;
+        };
+        std::deque<Event> events;
+        int lastPressTick = -1;
+        // smoothed gap between real presses, in ticks; starts at 10 cps
+        double rhythmTicks = 24.0;
+        double carry = 0.0;
+        bool extraHolding = false;
+    };
+    SpamAssist g_spam;
+
+    void loadSpamAssist() {
+        if (g_spam.loaded) {
+            return;
+        }
+        g_spam.loaded = true;
+        auto* mod = Mod::get();
+        g_spam.straightOn = mod->getSavedValue<bool>("spam-straight", false);
+        g_spam.straightHuman = std::clamp(mod->getSavedValue<int>("spam-straight-human", 20), 0, 100);
+        g_spam.cpsOn = mod->getSavedValue<bool>("spam-cps", false);
+        g_spam.cpsMulTenths = std::clamp(mod->getSavedValue<int>("spam-cps-mul", 20), SPAM_MUL_MIN_TENTHS, SPAM_MUL_MAX_TENTHS);
+        g_spam.cpsHuman = std::clamp(mod->getSavedValue<int>("spam-cps-human", 20), 0, 100);
+    }
+
+    void saveSpamAssist() {
+        auto* mod = Mod::get();
+        mod->setSavedValue("spam-straight", g_spam.straightOn);
+        mod->setSavedValue("spam-straight-human", g_spam.straightHuman);
+        mod->setSavedValue("spam-cps", g_spam.cpsOn);
+        mod->setSavedValue("spam-cps-mul", g_spam.cpsMulTenths);
+        mod->setSavedValue("spam-cps-human", g_spam.cpsHuman);
+    }
+
+    void resetSpamRuntime() {
+        g_spam.events.clear();
+        g_spam.lastPressTick = -1;
+        g_spam.carry = 0.0;
+        g_spam.extraHolding = false;
+    }
+
     struct QueuedInput {
         int ticksRemaining;
         bool isDown;
@@ -488,7 +544,6 @@ namespace {
 
         int orbWindowTicks = 6;
         bool orbBufferEnabled = true;
-        int orbBufferTicks = 24;
         int simulationTick = 0;
         int firstOrbTouchTick = -1;
         int orbUseTick = -1;
@@ -2408,7 +2463,6 @@ finally {
         state.waveMarginEnabled = true;
         state.orbWindowTicks = 6;
         state.orbBufferEnabled = Mod::get()->getSettingValue<bool>("orb-buffer-enabled");
-        state.orbBufferTicks = static_cast<int>(Mod::get()->getSettingValue<int64_t>("orb-buffer-ticks"));
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
@@ -2473,7 +2527,8 @@ finally {
     constexpr float HEADER_Y = 428.f;
     constexpr float STATUS_HEIGHT = 28.f;
 
-    constexpr int TAB_COUNT = 4;
+    constexpr int TAB_COUNT = 5;
+    constexpr int SPAM_TAB = 4;
     constexpr float TAB_LABEL_Y = 388.f;
     constexpr float TAB_UNDERLINE_Y = 366.f;
     constexpr float TAB_HIT_HEIGHT = 36.f;
@@ -2953,7 +3008,7 @@ finally {
     }
 
     char const* tabName(int index) {
-        static char const* names[TAB_COUNT] = { "log", "stage", "settings", "modes" };
+        static char const* names[TAB_COUNT] = { "log", "stage", "settings", "modes", "spam" };
         if (index < 0 || index >= TAB_COUNT) {
             return "";
         }
@@ -2998,6 +3053,56 @@ finally {
 
     CCRect modeTicksAutoRect() {
         return CCRect(CONTENT_RIGHT - 96.f, SETTINGS_HEADER_Y - 12.f, 96.f, 24.f);
+    }
+
+    // spam tab: card 0 is straight assist (one slider), card 1 is the cps multiplier (two sliders)
+    constexpr int SPAM_SLIDER_COUNT = 3;
+    constexpr float SPAM_TRACK_X = CONTENT_X + 160.f;
+    constexpr float SPAM_TRACK_WIDTH = CONTENT_RIGHT - 16.f - 20.f - 70.f - SPAM_TRACK_X;
+
+    CCRect spamCardRect(int card) {
+        float const x = CONTENT_X + 16.f;
+        float const width = CONTENT_WIDTH - 32.f;
+        return card == 0 ? CCRect(x, 214.f, width, 78.f) : CCRect(x, 86.f, width, 118.f);
+    }
+
+    float spamTitleY(int card) {
+        return spamCardRect(card).getMaxY() - 20.f;
+    }
+
+    CCRect spamTitleHitRect(int card) {
+        auto rect = spamCardRect(card);
+        return CCRect(rect.getMinX(), spamTitleY(card) - 18.f, rect.size.width, 36.f);
+    }
+
+    CCRect spamToggleRect(int card) {
+        auto rect = spamCardRect(card);
+        return CCRect(rect.getMaxX() - 20.f - 48.f, spamTitleY(card) - 13.f, 48.f, 26.f);
+    }
+
+    float spamSliderY(int row) {
+        static float const rowY[SPAM_SLIDER_COUNT] = { 236.f, 150.f, 110.f };
+        return rowY[std::clamp(row, 0, SPAM_SLIDER_COUNT - 1)];
+    }
+
+    CCRect spamSliderHitRect(int row) {
+        return CCRect(SPAM_TRACK_X - 10.f, spamSliderY(row) - 15.f, SPAM_TRACK_WIDTH + 20.f, 30.f);
+    }
+
+    float spamSliderRatio(int row) {
+        loadSpamAssist();
+        if (row == 1) {
+            return static_cast<float>(g_spam.cpsMulTenths - SPAM_MUL_MIN_TENTHS) / static_cast<float>(SPAM_MUL_MAX_TENTHS - SPAM_MUL_MIN_TENTHS);
+        }
+        return static_cast<float>(row == 0 ? g_spam.straightHuman : g_spam.cpsHuman) / 100.f;
+    }
+
+    std::string spamSliderText(int row) {
+        loadSpamAssist();
+        if (row == 1) {
+            return fmt::format("{:.1f}x", g_spam.cpsMulTenths / 10.0);
+        }
+        return fmt::format("{}%", row == 0 ? g_spam.straightHuman : g_spam.cpsHuman);
     }
 
     CCRect logExpandRect() {
@@ -3567,6 +3672,8 @@ finally {
             TutorialSkip,
             TutorialNext,
             Logo,
+            SpamToggle,
+            SpamSlider,
         };
 
         void buildDeck();
@@ -3605,6 +3712,9 @@ finally {
         void endTickEdit();
         void onTickInput(int row, std::string const& text);
         void setSliderFromX(float x);
+        void buildSpamPane();
+        void drawSpamPane();
+        void setSpamSliderFromX(float x);
         void copyLog();
         void pauseForPanel();
         void resumeFromPanel();
@@ -3652,6 +3762,12 @@ finally {
         CCLabelBMFont* m_modeTicksAutoLabel = nullptr;
         SimplePlayer* m_modeTickIcons[MODE_TICK_COUNT] = {};
         CCNode* m_modesPane = nullptr;
+        CCNode* m_spamPane = nullptr;
+        CCDrawNode* m_spamBar = nullptr;
+        CCLabelBMFont* m_spamTitleLabels[2] = {};
+        CCLabelBMFont* m_spamSliderLabels[SPAM_SLIDER_COUNT] = {};
+        CCLabelBMFont* m_spamValueLabels[SPAM_SLIDER_COUNT] = {};
+        int m_spamDragRow = -1;
         CCNode* m_toolsPane = nullptr;
         CCLabelBMFont* m_modesWaveLabel = nullptr;
         CCLabelBMFont* m_modesStageLabel = nullptr;
@@ -3868,6 +3984,14 @@ finally {
         m_tabBar = nullptr;
         m_logPane = nullptr;
         m_stagePane = nullptr;
+        m_spamPane = nullptr;
+        m_spamBar = nullptr;
+        for (int index = 0; index < 2; ++index) { m_spamTitleLabels[index] = nullptr; }
+        for (int index = 0; index < SPAM_SLIDER_COUNT; ++index) {
+            m_spamSliderLabels[index] = nullptr;
+            m_spamValueLabels[index] = nullptr;
+        }
+        m_spamDragRow = -1;
         m_modeTicksPane = nullptr;
         m_modeTicksBar = nullptr;
         m_modeTicksHeaderLabel = nullptr;
@@ -4356,6 +4480,8 @@ finally {
             m_modeTicksAutoLabel = autoLabel;
         }
 
+        buildSpamPane();
+
         {
             auto rect = creditsRect();
             auto* button = CCNode::create();
@@ -4790,6 +4916,7 @@ finally {
         }
         m_lastAppliedTab = m_activeTab;
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
+        if (m_spamPane) { m_spamPane->setVisible(m_activeTab == SPAM_TAB); }
 
         bool const showLog = m_activeTab == 0;
         bool const showStage = m_activeTab == 1;
@@ -5566,6 +5693,11 @@ finally {
             if (m_editingRow >= 0 && !(m_pressedTarget == HitTarget::TickField && stageSlot == m_editingRow)) {
                 endTickEdit();
             }
+            if (m_pressedTarget == HitTarget::SpamSlider) {
+                m_spamDragRow = stageSlot;
+                setSpamSliderFromX(deckPoint.x);
+                return true;
+            }
             if (m_pressedTarget == HitTarget::TickSlider) {
                 m_draggingSlider = true;
                 m_sliderRow = stageSlot;
@@ -5639,6 +5771,12 @@ finally {
             }
             return;
         }
+        if (m_spamDragRow >= 0) {
+            if (m_isOpen) {
+                setSpamSliderFromX(m_deck->convertToNodeSpace(touch->getLocation()).x);
+            }
+            return;
+        }
 
         if (m_logDragging && m_isOpen) {
             CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
@@ -5679,6 +5817,13 @@ finally {
             else {
                 openPanel();
             }
+            return;
+        }
+
+        if (m_spamDragRow >= 0) {
+            m_spamDragRow = -1;
+            m_pressedTarget = HitTarget::None;
+            saveSpamAssist();
             return;
         }
 
@@ -5788,6 +5933,10 @@ finally {
             m_draggingSlider = false;
             m_sliderRow = -1;
             saveCustomStages();
+        }
+        if (m_spamDragRow >= 0) {
+            m_spamDragRow = -1;
+            saveSpamAssist();
         }
         if (m_isDraggingLauncher) {
             m_isDraggingLauncher = false;
@@ -6328,6 +6477,105 @@ finally {
         setStageIndex(state.stageIndex);
     }
 
+    void AfterflowOverlay::buildSpamPane() {
+        m_spamPane = CCNode::create();
+        m_spamPane->setPosition(CCPoint(0.f, 0.f));
+        m_deck->addChild(m_spamPane, 3);
+
+        m_spamBar = makeDrawNode();
+        m_spamPane->addChild(m_spamBar, 1);
+
+        if (auto* header = makeLabel("spam assist", true, 0.62f, logTextColor())) {
+            header->setAnchorPoint(CCPoint(0.f, 0.5f));
+            header->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
+            m_spamPane->addChild(header, 2);
+        }
+        if (auto* hint = makeLabel("wave only. both stack. assists every click unless the buffer is saving it", false, 0.58f, faintTextColor())) {
+            fitLabelToWidth(hint, CONTENT_WIDTH - 44.f);
+            hint->setAnchorPoint(CCPoint(0.f, 0.5f));
+            hint->setPosition(CCPoint(LOG_X + 22.f, MODE_TICKS_HINT_Y));
+            m_spamPane->addChild(hint, 2);
+        }
+
+        static char const* titles[2] = { "straight assist", "cps multiplier" };
+        for (int card = 0; card < 2; ++card) {
+            if (auto* title = makeLabel(titles[card], true, 0.6f, softTextColor())) {
+                title->setAnchorPoint(CCPoint(0.f, 0.5f));
+                title->setPosition(CCPoint(spamCardRect(card).getMinX() + 18.f, spamTitleY(card)));
+                m_spamPane->addChild(title, 2);
+                m_spamTitleLabels[card] = title;
+            }
+        }
+        static char const* sliderNames[SPAM_SLIDER_COUNT] = { "humanize", "multiplier", "humanize" };
+        for (int row = 0; row < SPAM_SLIDER_COUNT; ++row) {
+            if (auto* name = makeLabel(sliderNames[row], false, 0.56f, faintTextColor())) {
+                name->setAnchorPoint(CCPoint(0.f, 0.5f));
+                name->setPosition(CCPoint(CONTENT_X + 34.f, spamSliderY(row)));
+                m_spamPane->addChild(name, 2);
+                m_spamSliderLabels[row] = name;
+            }
+            if (auto* value = makeLabel("", false, 0.58f, logTextColor())) {
+                value->setAnchorPoint(CCPoint(1.f, 0.5f));
+                value->setPosition(CCPoint(CONTENT_RIGHT - 16.f - 20.f, spamSliderY(row)));
+                m_spamPane->addChild(value, 2);
+                m_spamValueLabels[row] = value;
+            }
+        }
+        drawSpamPane();
+    }
+
+    void AfterflowOverlay::drawSpamPane() {
+        if (!m_spamBar) {
+            return;
+        }
+        loadSpamAssist();
+        m_spamBar->clear();
+        bool const cardOn[2] = { g_spam.straightOn, g_spam.cpsOn };
+        for (int card = 0; card < 2; ++card) {
+            drawCurvedRect(m_spamBar, spamCardRect(card), 7.f, panelTint(8), panelTint(22), 1.f);
+            // same glass switch as the settings tab
+            auto track = spamToggleRect(card);
+            bool const on = cardOn[card];
+            drawCurvedRect(m_spamBar, track, track.size.height * 0.5f, on ? color4(accentColor(), 150) : color4(255, 255, 255, 26), color4(255, 255, 255, on ? 150 : 80), 1.2f);
+            float const knobX = on ? track.getMaxX() - track.size.height * 0.5f : track.getMinX() + track.size.height * 0.5f;
+            drawCurvedRect(m_spamBar, CCRect(knobX - 12.f, track.getMidY() - 11.f, 24.f, 22.f), 11.f, color4(255, 255, 255, 150), color4(255, 255, 255, 220), 1.f);
+            if (m_spamTitleLabels[card]) {
+                m_spamTitleLabels[card]->setColor(on ? logTextColor() : softTextColor());
+            }
+        }
+        for (int row = 0; row < SPAM_SLIDER_COUNT; ++row) {
+            bool const on = cardOn[row == 0 ? 0 : 1];
+            float const ratio = std::clamp(spamSliderRatio(row), 0.f, 1.f);
+            float const y = spamSliderY(row);
+            CCRect rail(SPAM_TRACK_X, y - 4.f, SPAM_TRACK_WIDTH, 8.f);
+            drawCurvedRect(m_spamBar, rail, 4.f, color4(255, 255, 255, 26), color4(255, 255, 255, 60), 1.f);
+            if (ratio > 0.f) {
+                drawCurvedRect(m_spamBar, CCRect(SPAM_TRACK_X, y - 4.f, std::max(8.f, SPAM_TRACK_WIDTH * ratio), 8.f), 4.f, color4(accentColor(), on ? 200 : 70), color4(0, 0, 0, 0), 0.f);
+            }
+            float const knobX = SPAM_TRACK_X + SPAM_TRACK_WIDTH * ratio;
+            drawCurvedRect(m_spamBar, CCRect(knobX - 10.f, y - 10.f, 20.f, 20.f), 10.f, color4(255, 255, 255, on ? 150 : 60), color4(255, 255, 255, on ? 220 : 90), 1.f);
+            if (m_spamValueLabels[row]) {
+                m_spamValueLabels[row]->setString(spamSliderText(row).c_str());
+                m_spamValueLabels[row]->setColor(on ? logTextColor() : faintTextColor());
+            }
+        }
+    }
+
+    void AfterflowOverlay::setSpamSliderFromX(float x) {
+        if (m_spamDragRow < 0 || m_spamDragRow >= SPAM_SLIDER_COUNT) {
+            return;
+        }
+        loadSpamAssist();
+        float const ratio = std::clamp((x - SPAM_TRACK_X) / SPAM_TRACK_WIDTH, 0.f, 1.f);
+        if (m_spamDragRow == 1) {
+            g_spam.cpsMulTenths = static_cast<int>(std::lround(SPAM_MUL_MIN_TENTHS + ratio * (SPAM_MUL_MAX_TENTHS - SPAM_MUL_MIN_TENTHS)));
+        }
+        else {
+            (m_spamDragRow == 0 ? g_spam.straightHuman : g_spam.cpsHuman) = static_cast<int>(std::lround(ratio * 100.f));
+        }
+        drawSpamPane();
+    }
+
     AfterflowOverlay::HitTarget AfterflowOverlay::hitTest(CCPoint const& point, int* stageSlot) const {
         if (logoRect().containsPoint(point)) {
             return HitTarget::Logo;
@@ -6336,6 +6584,20 @@ finally {
             if (tabSlotRect(tabIndex).containsPoint(point)) {
                 if (stageSlot) { *stageSlot = tabIndex; }
                 return HitTarget::Tab;
+            }
+        }
+        if (m_activeTab == SPAM_TAB) {
+            for (int card = 0; card < 2; ++card) {
+                if (spamTitleHitRect(card).containsPoint(point)) {
+                    if (stageSlot) { *stageSlot = card; }
+                    return HitTarget::SpamToggle;
+                }
+            }
+            for (int row = 0; row < SPAM_SLIDER_COUNT; ++row) {
+                if (spamSliderHitRect(row).containsPoint(point)) {
+                    if (stageSlot) { *stageSlot = row; }
+                    return HitTarget::SpamSlider;
+                }
             }
         }
         if (m_activeTab == 3) {
@@ -6574,6 +6836,19 @@ finally {
                 Mod::get()->setSettingValue<double>(key, value);
                 rebuildDeck();
             }
+            return;
+        }
+
+        if (target == HitTarget::SpamToggle) {
+            loadSpamAssist();
+            bool& option = m_pressedStageSlot == 0 ? g_spam.straightOn : g_spam.cpsOn;
+            option = !option;
+            saveSpamAssist();
+            resetSpamRuntime();
+            drawSpamPane();
+            return;
+        }
+        if (target == HitTarget::SpamSlider) {
             return;
         }
 
@@ -7339,10 +7614,139 @@ finally {
 
     void forgetPress() {
         lastPressTick = -1;
+        resetSpamRuntime();
     }
 
     int holdEstimate() {
         return tapHoldHistory.pick(st(12), 50);
+    }
+
+    // gaps longer than this (240 ticks = 1s) are pauses, not rhythm, so they do not move the rhythm estimate
+    constexpr int SPAM_RHYTHM_MAX_GAP_TICKS = 240;
+    // the rhythm the assist works from is kept between these (30 cps and 4 cps), so a lone tap still gets a quick, playable follow-up
+    constexpr int SPAM_RHYTHM_MIN_TICKS = 8;
+    constexpr int SPAM_RHYTHM_MAX_TICKS = 60;
+    // how much each new gap moves the smoothed rhythm
+    constexpr double SPAM_RHYTHM_WEIGHT = 0.4;
+
+    // center, randomly moved by up to half of range scaled by the humanize percent; never below 1 tick
+    int humanizeTicks(double center, double range, int humanPercent) {
+        static std::mt19937 rng{ std::random_device{}() };
+        double const spread = range * 0.5 * std::clamp(humanPercent, 0, 100) / 100.0;
+        double const offset = spread > 0.0 ? std::uniform_real_distribution<double>(-spread, spread)(rng) : 0.0;
+        return std::max(1, static_cast<int>(std::lround(center + offset)));
+    }
+
+    bool spamAssistOwns() {
+        return !g_spam.events.empty() || g_spam.extraHolding;
+    }
+
+    // true when an option is on and this layer is a normal 1 player level the assist can drive
+    bool spamAssistReady(GJBaseGameLayer* baseGameLayer) {
+        loadSpamAssist();
+        if (!g_spam.straightOn && !g_spam.cpsOn) {
+            return false;
+        }
+        auto* playLayer = GameManager::get()->m_playLayer;
+        bool const isUsable = !inEditor() && playLayer && static_cast<GJBaseGameLayer*>(playLayer) == baseGameLayer && !playLayer->m_isPaused &&
+            !playLayer->m_isPlatformer && !(playLayer->m_level && playLayer->m_level->m_twoPlayerMode) && playLayer->m_player1 && !playLayer->m_player1->m_isDead;
+        // wave only: any other mode leaves every click to the buffer and the game
+        bool const isWave = isUsable && (playLayer->m_player1->m_isDart || (playLayer->m_gameState.m_isDualMode && playLayer->m_player2 && playLayer->m_player2->m_isDart));
+        if (!isWave) {
+            resetSpamRuntime();
+        }
+        return isWave;
+    }
+
+    // runs before the buffer sees a press: learns the rhythm and lets go of an extra click still being held
+    void spamAssistBeforePress() {
+        if (g_spam.lastPressTick >= 0) {
+            int const gapTicks = currentTick - g_spam.lastPressTick;
+            if (gapTicks > 0 && gapTicks <= st(SPAM_RHYTHM_MAX_GAP_TICKS)) {
+                g_spam.rhythmTicks += (gapTicks - g_spam.rhythmTicks) * SPAM_RHYTHM_WEIGHT;
+            }
+        }
+        g_spam.lastPressTick = currentTick;
+        g_spam.events.clear();
+        if (g_spam.extraHolding && state.hasAppliedInput) {
+            if (auto* playLayer = GameManager::get()->m_playLayer) {
+                sendButton(playLayer, false);
+            }
+        }
+        g_spam.extraHolding = false;
+    }
+
+    // the buffer took this input, so the assist stays out of it
+    void spamAssistYield() {
+        g_spam.events.clear();
+        g_spam.extraHolding = false;
+    }
+
+    // runs after the buffer let an input through; returns true when the real input must not reach the game
+    bool spamAssistAfterInput(bool isDown, bool appliedBefore) {
+        auto* playLayer = GameManager::get()->m_playLayer;
+        if (!playLayer) {
+            return false;
+        }
+        if (!isDown) {
+            // a pending straight release or an extra click mid-hold decides when the button lets go
+            bool const isStraightPending = std::any_of(g_spam.events.begin(), g_spam.events.end(), [](auto const& event) {
+                return event.isStraightRelease;
+            });
+            if (isStraightPending || g_spam.extraHolding) {
+                state.hasAppliedInput = appliedBefore;
+                return true;
+            }
+            return false;
+        }
+
+        auto* player1 = playLayer->m_player1;
+        auto* player2 = playLayer->m_gameState.m_isDualMode ? playLayer->m_player2 : nullptr;
+        bool const isStraight = g_spam.straightOn && (player1->m_isDart || (player2 && player2->m_isDart));
+        double const multiplier = g_spam.cpsOn ? g_spam.cpsMulTenths / 10.0 : 1.0;
+        double const rhythmTicks = std::clamp(g_spam.rhythmTicks, static_cast<double>(st(SPAM_RHYTHM_MIN_TICKS)), static_cast<double>(st(SPAM_RHYTHM_MAX_TICKS)));
+        // extra clicks split the expected gap to the next real press evenly
+        double const spacing = std::max(2.0, rhythmTicks / multiplier);
+        int const holdHuman = isStraight ? g_spam.straightHuman : g_spam.cpsHuman;
+
+        int lastTick = currentTick;
+        if (isStraight) {
+            // equal time going up and down keeps the wave level
+            lastTick = currentTick + humanizeTicks(spacing * 0.5, spacing * 0.5, g_spam.straightHuman);
+            g_spam.events.push_back({ lastTick, false, true });
+        }
+        g_spam.carry += multiplier - 1.0;
+        int const extraClicks = static_cast<int>(g_spam.carry);
+        g_spam.carry -= extraClicks;
+        for (int clickIndex = 1; clickIndex <= extraClicks; ++clickIndex) {
+            int const pressTick = std::max(lastTick + 1, currentTick + humanizeTicks(spacing * clickIndex, spacing, g_spam.cpsHuman));
+            int const releaseTick = pressTick + humanizeTicks(spacing * 0.5, spacing * 0.5, holdHuman);
+            g_spam.events.push_back({ pressTick, true, false });
+            g_spam.events.push_back({ releaseTick, false, false });
+            lastTick = releaseTick;
+        }
+        return false;
+    }
+
+    void spamAssistTick(PlayLayer* playLayer) {
+        while (!g_spam.events.empty() && g_spam.events.front().tick <= currentTick) {
+            auto const event = g_spam.events.front();
+            g_spam.events.pop_front();
+            if (event.isDown) {
+                // a real hold still running swallows this extra click
+                if (!state.hasAppliedInput) {
+                    sendButton(playLayer, true);
+                    g_spam.extraHolding = true;
+                }
+            }
+            else if (event.isStraightRelease || g_spam.extraHolding) {
+                g_spam.extraHolding = false;
+                bool const wasHeld = state.hasAppliedInput;
+                if (wasHeld) {
+                    sendButton(playLayer, false);
+                }
+            }
+        }
     }
 
     void snapshotObject(GameObject* gameObject) {
@@ -8163,13 +8567,23 @@ finally {
         if (nowResult < horizonTicks || state.pressOrbRingObject) {
             return 0;
         }
+        // a press can only grab an orb while held, so probe just the hold window and pay for the full horizon only on orb hits.
+        // a dash postpones the release, so a player already dashing gets no probe.
+        bool const isDashingNow = player1->m_isDashing || (player2 && player2->m_isDashing);
+        int const probeTicks = releaseAfterTicks >= 0 && !isDashingNow ? std::min(horizonTicks, releaseAfterTicks + 2) : horizonTicks;
         for (int delayTicks = 1; delayTicks <= windowTicks; ++delayTicks) {
             if (hasExceededBudget()) {
                 break;
             }
-            int const bufferResult = simulate(gameLayer, player1, player2, isDual, delayTicks, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+            int bufferResult = simulate(gameLayer, player1, player2, isDual, delayTicks, true, horizonTicks, releaseAfterTicks, probeTicks, &simulationEnd);
             if (simulationEnd == SimEnd::StopSearch) {
                 break;
+            }
+            if (!state.pressOrbRingObject) {
+                continue;
+            }
+            if (probeTicks < horizonTicks && bufferResult == probeTicks) {
+                bufferResult = simulate(gameLayer, player1, player2, isDual, delayTicks, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
             }
             if (!state.pressOrbRingObject || bufferResult < horizonTicks) {
                 continue;
@@ -8348,9 +8762,8 @@ finally {
         }
 
         if (isDown && !hasWave && !hasShip && !isGrounded && !isOrbUnderClick && state.orbBufferEnabled && state.smartEnabled) {
-            int const orbBufferWindowTicks = st(std::clamp(state.orbBufferTicks, 1, 60));
             int orbBufferLandingTick = 0;
-            int const orbBufferDelay = findOrbBufferDelay(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, orbBufferWindowTicks, &orbBufferLandingTick);
+            int const orbBufferDelay = findOrbBufferDelay(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, maxDelayTicks, &orbBufferLandingTick);
             if (orbBufferDelay > 0) {
                 say("orb buffer +{}t ({:g}f) -> {}t", orbBufferDelay, orbBufferDelay * TICK_DURATION, orbBufferLandingTick);
                 state.inputShiftTicks = orbBufferDelay;
@@ -8542,6 +8955,9 @@ finally {
         }
         if (state.ticksSinceInput <= 998) {
             ++state.ticksSinceInput;
+        }
+        if (spamAssistOwns()) {
+            return;
         }
         bool isTwoPlayer = gameLayer->m_level && gameLayer->m_level->m_twoPlayerMode;
         bool isDual = !isTwoPlayer && gameLayer->m_gameState.m_isDualMode && gameLayer->m_player2;
@@ -9159,6 +9575,7 @@ class $modify(BufPlayerObject, PlayerObject) {
         auto* gameLayer = GameManager::get()->m_playLayer;
         if (gameLayer && this == gameLayer->m_player1 && !gameLayer->m_isPaused) {
             ++currentTick;
+            spamAssistTick(gameLayer);
             if (state.isEnabled) {
                 deliverPending(gameLayer, this);
             }
@@ -9441,9 +9858,21 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         if (!state.isSimulating && buttonId == 1 && !state.isInjecting) {
             auto* player1 = this->m_player1;
             recordRealInput(isDown, player1);
+            bool const isAssisting = spamAssistReady(this);
+            if (isAssisting && isDown) {
+                spamAssistBeforePress();
+            }
+            bool const appliedBefore = state.hasAppliedInput;
             bool isHeld = intercept(this, isDown, isFirstPlayer);
             sweepGhostLayer();
             if (isHeld) {
+                // the buffer is saving this input, so the assist stays out of it
+                if (isAssisting) {
+                    spamAssistYield();
+                }
+                return;
+            }
+            if (isAssisting && spamAssistAfterInput(isDown, appliedBefore)) {
                 return;
             }
         }
