@@ -1,10 +1,10 @@
 {
-  "geode": "6.0.0",
+  "geode": "5.11.2",
   "gd": {
-    "win": "2.2091",
-    "mac": "2.2091",
-    "android": "2.2091",
-    "ios": "2.2091"
+    "win": "2.2081",
+    "mac": "2.2081",
+    "android": "2.2081",
+    "ios": "2.2081"
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
@@ -227,14 +227,6 @@
       "name": "orb buffering",
       "description": "hold an early click and drop it on the orb it would have missed",
       "default": true
-    },
-    "orb-buffer-ticks": {
-      "type": "int",
-      "name": "orb buffer window",
-      "description": "how many ticks an early click waits for an orb (60 ticks = 0.25s)",
-      "default": 24,
-      "min": 1,
-      "max": 60
     },
     "ui-title": {
       "type": "title",
