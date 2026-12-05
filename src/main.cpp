@@ -3477,7 +3477,11 @@ finally {
                     glVertexAttribPointer(kCCVertexAttrib_Position, 2, GL_FLOAT, GL_FALSE, 0, quad);
                     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
                 }
+#if !defined(GEODE_IS_MACOS) && !defined(GEODE_IS_IOS)
+                // the draw counter lives in the loader, and the apple loaders do not export it, so the
+                // link would fail there over a statistics counter nobody sees
                 CC_INCREMENT_GL_DRAWS(1);
+#endif
             }
         };
 
