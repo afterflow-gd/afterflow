@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.2.81",
+  "version": "2.29.0",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -222,20 +222,6 @@
         "mac"
       ]
     },
-    "orb-buffer-enabled": {
-      "type": "bool",
-      "name": "orb buffering",
-      "description": "hold an early click and drop it on the orb it would have missed",
-      "default": true
-    },
-    "orb-buffer-ticks": {
-      "type": "int",
-      "name": "orb buffer window",
-      "description": "how many ticks an early click waits for an orb (60 ticks = 0.25s)",
-      "default": 24,
-      "min": 1,
-      "max": 60
-    },
     "ui-title": {
       "type": "title",
       "name": "ui customization",
@@ -270,6 +256,12 @@
       "name": "glow",
       "description": "draw a soft accent glow behind the panel",
       "default": true
+    },
+    "ui-glass": {
+      "type": "bool",
+      "name": "glass look",
+      "description": "frosted glass surfaces instead of the flat classic panel (switch it live from the style cell in the settings tab)",
+      "default": false
     },
     "ui-panel-scale": {
       "type": "float",

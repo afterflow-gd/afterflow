@@ -11,6 +11,10 @@
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/ui/SceneEvent.hpp>
 #include <Geode/cocos/touch_dispatcher/CCTouchDispatcher.h>
+#include <Geode/cocos/misc_nodes/CCRenderTexture.h>
+#include <Geode/cocos/platform/CCGL.h>
+#include <Geode/cocos/shaders/CCGLProgram.h>
+#include <Geode/cocos/kazmath/include/kazmath/kazmath.h>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -332,6 +336,7 @@ namespace {
         bool isActivatedByEffect;
         bool byPlayer1;
         bool byPlayer2;
+        bool animationTriggered = false;
     };
 
     struct ProbeOrb {
@@ -487,8 +492,6 @@ namespace {
         bool fullSimulationState = true;
 
         int orbWindowTicks = 6;
-        bool orbBufferEnabled = true;
-        int orbBufferTicks = 24;
         int simulationTick = 0;
         int firstOrbTouchTick = -1;
         int orbUseTick = -1;
@@ -500,7 +503,6 @@ namespace {
         RingObject* intendedOrbObject = nullptr;
         RingObject* pressOrbRingObject = nullptr;
         int inputTickIndex = 0;
-        bool isInputDown = false;
         std::vector<ProbeOrb> probeOrbCandidates;
         bool isProbing = false;
         bool driftCheckEnabled = false;
@@ -750,14 +752,22 @@ namespace {
         return Mod::get()->getSettingValue<bool>("ui-glow");
     }
 
+    // liquid glass surfaces; off means every surface draws with the classic flat look
+    bool getUIGlass() {
+        return Mod::get()->getSettingValue<bool>("ui-glass");
+    }
+
     float getUIPanelScale() {
         return static_cast<float>(Mod::get()->getSettingValue<double>("ui-panel-scale"));
     }
 
     constexpr float FONT_SCALE_BOOST = 1.0f;
+    // phones fit the whole deck into a much smaller space, so the type gets a little size back
+    constexpr float MOBILE_FONT_BOOST = 1.09f;
 
     float getUIFontScale() {
-        return static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")) * FONT_SCALE_BOOST;
+        float boost = FONT_SCALE_BOOST * (isMobileHost() ? MOBILE_FONT_BOOST : 1.f);
+        return static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")) * boost;
     }
 
     std::filesystem::path macTerminalCommandPath() {
@@ -2407,8 +2417,6 @@ finally {
         state.waveVersion46Mode = false;
         state.waveMarginEnabled = true;
         state.orbWindowTicks = 6;
-        state.orbBufferEnabled = Mod::get()->getSettingValue<bool>("orb-buffer-enabled");
-        state.orbBufferTicks = static_cast<int>(Mod::get()->getSettingValue<int64_t>("orb-buffer-ticks"));
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
@@ -2478,6 +2486,8 @@ finally {
     constexpr float TAB_UNDERLINE_Y = 366.f;
     constexpr float TAB_HIT_HEIGHT = 36.f;
     constexpr float TAB_SLOT_WIDTH = CONTENT_WIDTH / static_cast<float>(TAB_COUNT);
+    constexpr float TAB_DRAG_SLOP = 9.f;
+    constexpr float TAB_IND_WIDTH = 104.f;
 
     constexpr float CARD_TOP = 350.f;
     constexpr float CARD_BOTTOM = 76.f;
@@ -2553,19 +2563,24 @@ finally {
     constexpr int THEME_COUNT = 15;
     constexpr int THEMES_PER_ROW = 8;
     constexpr int THEME_ROW_COUNT = (THEME_COUNT + THEMES_PER_ROW - 1) / THEMES_PER_ROW;
-    constexpr float SWATCH_WIDTH = 76.f;
-    constexpr float SWATCH_HEIGHT = 38.f;
-    constexpr float SWATCH_GAP = 6.f;
-    constexpr float SWATCH_ROW_GAP = 8.f;
-    constexpr float SWATCH_X = CONTENT_X + 20.f;
-    constexpr float SWATCH_Y = 272.f;
+    // one strip of colour dots reads far cleaner than a grid of cards
+    constexpr float SWATCH_PITCH = 40.f;
+    constexpr float SWATCH_RADIUS = 8.f;
+    constexpr float SWATCH_HIT = 30.f;
+    constexpr float SWATCH_X = CONTENT_X + 45.f;
+    constexpr float SWATCH_Y = 284.f;
+    constexpr float THEME_LABEL_Y = 310.f;
+    constexpr float SETTINGS_DIVIDER_TOP = 264.f;
+    constexpr float SETTINGS_DIVIDER_BOTTOM = 142.f;
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
     constexpr float CREDITS_CARD_HEIGHT = 318.f;
-    constexpr float SETTINGS_ROW_Y[2] = { 190.f, 142.f };
-    constexpr int SETTINGS_CELL_COUNT = 3;
+    constexpr float SETTINGS_ROW_Y[2] = { 236.f, 180.f };
+    constexpr int SETTINGS_CELL_COUNT = 4;
     constexpr float SETTINGS_CELL_GAP = 10.f;
     constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
+    // cells 1 and 2 (panel, font) carry the -/+ steppers, cell 3 (style) is a plain toggle
+    constexpr int SETTINGS_STEP_CELL_COUNT = 3;
 
     constexpr int MODE_ICON_COUNT = 8;
     constexpr float MODE_ICON_STEP = 32.f;
@@ -2574,7 +2589,7 @@ finally {
         CONTENT_X + (CONTENT_WIDTH - MODE_ICON_STEP * static_cast<float>(MODE_ICON_COUNT)) * 0.5f;
     constexpr float MODE_ICON_Y = 240.f;
 
-    constexpr float CONFIG_BUTTON_Y = 98.f;
+    constexpr float CONFIG_BUTTON_Y = 100.f;
     constexpr float CONFIG_BUTTON_WIDTH = 120.f;
     constexpr float CONFIG_BUTTON_HEIGHT = 34.f;
     constexpr float CONFIG_BUTTON_X = CONTENT_X + 16.f;
@@ -2750,8 +2765,159 @@ finally {
         return node;
     }
 
+    // The logo ships as a single lavender app icon. Tinting it in a shader keeps
+    // one PNG but lets it follow the active theme (including a live theme switch or
+    // a custom accent color) instead of baking a recolored copy per theme.
+    char const* const LOGO_VERTEX =
+        "attribute vec4 a_position;\n"
+        "attribute vec2 a_texCoord;\n"
+        "attribute vec4 a_color;\n"
+        "#ifdef GL_ES\n"
+        "varying mediump vec2 v_texCoord;\n"
+        "varying mediump vec4 v_color;\n"
+        "#else\n"
+        "varying vec2 v_texCoord;\n"
+        "varying vec4 v_color;\n"
+        "#endif\n"
+        "uniform mat4 CC_PMatrix;\n"
+        "void main() {\n"
+        "  gl_Position = CC_PMatrix * a_position;\n"
+        "  v_texCoord = a_texCoord;\n"
+        "  v_color = a_color;\n"
+        "}\n";
+
+    // the art is a light mark on a dark tile, so brightness separates the two
+    char const* const LOGO_FRAGMENT =
+        "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
+        "varying vec2 v_texCoord;\n"
+        "varying vec4 v_color;\n"
+        "uniform sampler2D CC_Texture0;\n"
+        "uniform vec3 u_tint;\n"
+        "void main() {\n"
+        "  vec4 texel = texture2D(CC_Texture0, v_texCoord) * v_color;\n"
+        "  float lum = max(texel.r, max(texel.g, texel.b));\n"
+        "  float shade = mix(0.10, 1.0, smoothstep(0.12, 0.68, lum));\n"
+        "  gl_FragColor = vec4(u_tint * shade, texel.a);\n"
+        "}\n";
+
+    // compiles the same sources straight through gl so a failure in the game logs why it failed
+    void logLogoShaderDiagnostics() {
+        auto const* version = reinterpret_cast<char const*>(glGetString(GL_VERSION));
+        auto const* glsl = reinterpret_cast<char const*>(glGetString(0x8B8C));
+        log::warn("afterflow: logo diag gl={} glsl={}", version ? version : "?", glsl ? glsl : "?");
+
+        auto compile = [](GLenum type, char const* source, char const* label) -> GLuint {
+            GLuint shader = glCreateShader(type);
+            GLchar const* sources[1] = { source };
+            glShaderSource(shader, 1, sources, nullptr);
+            glCompileShader(shader);
+            GLint status = 0;
+            glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+            char info[1024] = {};
+            glGetShaderInfoLog(shader, sizeof(info) - 1, nullptr, info);
+            log::warn("afterflow: logo diag {} compile={} {}", label, status, info);
+            return status != 0 ? shader : 0;
+        };
+
+        GLuint const vertexShader = compile(GL_VERTEX_SHADER, LOGO_VERTEX, "vertex");
+        GLuint const fragmentShader = compile(GL_FRAGMENT_SHADER, LOGO_FRAGMENT, "fragment");
+        if (vertexShader == 0 || fragmentShader == 0) {
+            return;
+        }
+
+        GLuint const program = glCreateProgram();
+        glAttachShader(program, vertexShader);
+        glAttachShader(program, fragmentShader);
+        glBindAttribLocation(program, kCCVertexAttrib_Position, kCCAttributeNamePosition);
+        glBindAttribLocation(program, kCCVertexAttrib_TexCoords, kCCAttributeNameTexCoord);
+        glBindAttribLocation(program, kCCVertexAttrib_Color, kCCAttributeNameColor);
+        glLinkProgram(program);
+        GLint linked = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        char info[1024] = {};
+        glGetProgramInfoLog(program, sizeof(info) - 1, nullptr, info);
+        log::warn("afterflow: logo diag link={} {} tint={}", linked, info, glGetUniformLocation(program, "u_tint"));
+        glDeleteProgram(program);
+        glDeleteShader(vertexShader);
+        glDeleteShader(fragmentShader);
+    }
+
+    CCGLProgram* logoShader() {
+        static CCGLProgram* program = nullptr;
+        static bool tried = false;
+        if (tried) {
+            return program;
+        }
+        tried = true;
+
+        auto* candidate = new CCGLProgram();
+        bool const initialised = candidate->initWithVertexShaderByteArray(LOGO_VERTEX, LOGO_FRAGMENT);
+        bool linked = false;
+        if (initialised) {
+            candidate->addAttribute(kCCAttributeNamePosition, kCCVertexAttrib_Position);
+            candidate->addAttribute(kCCAttributeNameTexCoord, kCCVertexAttrib_TexCoords);
+            candidate->addAttribute(kCCAttributeNameColor, kCCVertexAttrib_Color);
+            linked = candidate->link();
+        }
+        if (linked) {
+            candidate->use();
+            candidate->updateUniforms();
+            GLint const tint = candidate->getUniformLocationForName("u_tint");
+            if (tint >= 0) {
+                program = candidate;
+                program->retain();
+                return program;
+            }
+        }
+        log::warn("afterflow: logo tint shader unavailable, keeping the stock logo colors");
+        logLogoShaderDiagnostics();
+        candidate->release();
+        return nullptr;
+    }
+
+    // CCSprite that recolors the logo art to the theme accent every frame it draws.
+    class ThemedLogo : public CCSprite {
+    public:
+        static ThemedLogo* create() {
+            auto* node = new ThemedLogo();
+            if (node && node->init()) {
+                node->autorelease();
+                return node;
+            }
+            CC_SAFE_DELETE(node);
+            return nullptr;
+        }
+
+        bool init() override {
+            if (!CCSprite::initWithFile("afterflow-logo.png"_spr)) {
+                return false;
+            }
+            if (auto* program = logoShader()) {
+                GLint const location = program->getUniformLocationForName("u_tint");
+                if (location >= 0) {
+                    setShaderProgram(program);
+                    m_tintLocation = location;
+                }
+            }
+            return true;
+        }
+
+        void draw() override {
+            // the custom tint shader does not link on every driver, so recolor through the
+            // sprite's own vertex colour instead: same result, no shader needed
+            setColor(accentColor());
+            CCSprite::draw();
+        }
+
+    private:
+        GLint m_tintLocation = -1;
+    };
+
     CCSprite* makeLogoMark(float size) {
-        auto* sprite = CCSprite::create("afterflow-logo.png"_spr);
+        CCSprite* sprite = ThemedLogo::create();
+        if (!sprite) {
+            sprite = CCSprite::create("afterflow-logo.png"_spr);
+        }
         if (!sprite) {
             return nullptr;
         }
@@ -2831,7 +2997,7 @@ finally {
         return root;
     }
 
-    void drawCurvedRect(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth) {
+    void drawCurvedRectFlat(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth) {
         if (!node || rect.size.width <= 0.f || rect.size.height <= 0.f) {
             return;
         }
@@ -2882,6 +3048,536 @@ finally {
             return;
         }
         node->drawPolygon(filtered, static_cast<unsigned int>(filteredCount), fill, borderWidth, border);
+    }
+
+    // liquid glass from the community fork 38z8/afterflow (PR #35), kept behind the "ui-glass" style setting:
+    // superellipse lens + exponential refraction + 13-tap separable blur + edge glow over a snapshot of the menu behind
+    // the deck. everything it draws lives in a CPU buffer or a GPU render texture, nothing is written to disk.
+    namespace glass {
+        constexpr float POWER = 3.f;
+        constexpr float BLUR_RADIUS = 2.f;
+        constexpr float DOWNSCALE = 0.5f;
+        constexpr int BLUR_ITERATIONS = 2; // two passes: smooth iOS-style frost, no grain
+        constexpr int BATCH_TAG = 0x61A55;
+
+        GLuint g_lensProgram = 0;
+        GLuint g_blurProgram = 0;
+        bool g_programsFailed = false;
+        CCRenderTexture* g_backdrop = nullptr; // retained, blurred backdrop
+
+        char const* const BLUR_VERTEX =
+            "attribute vec4 a_position;\n"
+            "attribute vec2 a_texCoord;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { gl_Position = vec4(a_position.xy, 0.0, 1.0); v_uv = a_texCoord; }\n";
+        char const* const BLUR_FRAGMENT =
+            "#ifdef GL_ES\nprecision highp float;\n#endif\n"
+            "varying vec2 v_uv;\n"
+            "uniform sampler2D u_texture;\n"
+            "uniform vec2 u_direction;\nuniform vec2 u_resolution;\n"
+            "void main() {\n"
+            "  vec2 off1 = vec2(1.411764705882353) * u_direction / u_resolution;\n"
+            "  vec2 off2 = vec2(3.2941176470588234) * u_direction / u_resolution;\n"
+            "  vec2 off3 = vec2(5.176470588235294) * u_direction / u_resolution;\n"
+            "  vec4 c = texture2D(u_texture, v_uv) * 0.1964825501511404;\n"
+            "  c += texture2D(u_texture, v_uv + off1) * 0.2969069646728344;\n"
+            "  c += texture2D(u_texture, v_uv - off1) * 0.2969069646728344;\n"
+            "  c += texture2D(u_texture, v_uv + off2) * 0.09447039785044732;\n"
+            "  c += texture2D(u_texture, v_uv - off2) * 0.09447039785044732;\n"
+            "  c += texture2D(u_texture, v_uv + off3) * 0.010381362401148057;\n"
+            "  c += texture2D(u_texture, v_uv - off3) * 0.010381362401148057;\n"
+            "  gl_FragColor = vec4(c.rgb, 1.0);\n"
+            "}\n";
+
+        char const* const LENS_VERTEX =
+            "attribute vec4 a_position;\n"
+            "uniform mat4 u_mvp;\n"
+            "uniform vec2 u_origin;\nuniform vec2 u_size;\n"
+            "varying vec2 v_local;\nvarying vec2 v_screen;\nvarying vec2 v_center;\n"
+            "void main() {\n"
+            "  vec4 pos = u_mvp * vec4(a_position.xy, 0.0, 1.0);\n"
+            "  gl_Position = pos;\n"
+            "  v_local = a_position.xy - u_origin;\n"
+            "  v_screen = pos.xy / pos.w * 0.5 + 0.5;\n"
+            "  vec4 c = u_mvp * vec4(u_origin + u_size * 0.5, 0.0, 1.0);\n"
+            "  v_center = c.xy / c.w * 0.5 + 0.5;\n"
+            "}\n";
+        char const* const LENS_FRAGMENT =
+            "#ifdef GL_ES\nprecision highp float;\n#endif\n"
+            "varying vec2 v_local;\nvarying vec2 v_screen;\nvarying vec2 v_center;\n"
+            "uniform sampler2D u_texture;\n"
+            "uniform vec2 u_size;\nuniform float u_radius;\nuniform float u_pixel;\n"
+            "uniform vec4 u_tint;\nuniform vec2 u_look;\nuniform vec2 u_uvPerLocal;\nuniform float u_adapt;\nuniform float u_light;\n"
+            "uniform vec3 u_floorColor;\nuniform float u_floor;\n"
+            "const float POWER = 3.0;\n"
+            "const float A = 0.7; const float B = 2.3; const float C = 5.2; const float D = 6.9; const float FPOW = 1.0;\n"
+            "const float NOISE = 0.0;\n" // grain removed: clean iOS glass
+            "const float GLOW_WEIGHT = 0.3; const float GLOW_BIAS = 0.0; const float GLOW_EDGE0 = 0.06; const float GLOW_EDGE1 = 0.0;\n"
+            "float sdSuperellipse(vec2 p, float n, float r) {\n"
+            "  vec2 a = abs(p);\n"
+            "  float num = pow(a.x, n) + pow(a.y, n) - pow(r, n);\n"
+            "  float den = n * sqrt(pow(a.x, 2.0 * n - 2.0) + pow(a.y, 2.0 * n - 2.0)) + 0.00001;\n"
+            "  return num / den;\n"
+            "}\n"
+            "float sdShape(vec2 p) {\n"
+            "  vec2 q = abs(p) - (u_size * 0.5 - vec2(u_radius));\n"
+            "  if (q.x > 0.0 && q.y > 0.0) return sdSuperellipse(q, POWER, u_radius);\n"
+            "  return max(q.x, q.y) - u_radius;\n"
+            "}\n"
+            "float f(float x) { return 1.0 - B * pow(C * 2.718281828459045, -D * x - A); }\n"
+            "float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }\n"
+            "void main() {\n"
+            "  vec2 p = v_local - u_size * 0.5;\n"
+            "  float sd = sdShape(p);\n"
+            "  float alpha = clamp(0.5 - sd * u_pixel, 0.0, 1.0);\n"
+            "  if (alpha <= 0.0) discard;\n"
+            "  float halfMin = 0.5 * min(u_size.x, u_size.y);\n"
+            "  float dist = max(-sd, 0.0) / halfMin;\n"
+            "  float bend = pow(clamp(f(dist), 0.0, 1.0), FPOW);\n"
+            "  vec2 g = vec2(sdShape(p + vec2(0.5, 0.0)) - sdShape(p - vec2(0.5, 0.0)), sdShape(p + vec2(0.0, 0.5)) - sdShape(p - vec2(0.0, 0.5)));\n"
+            "  vec2 n = g / (length(g) + 0.0001);\n"
+            "  float push = min((1.0 - bend) * halfMin * 0.9, 16.0);\n"
+            "  float zoom = mix(0.88, 1.0, clamp((0.5 * max(u_size.x, u_size.y) - 20.0) / 80.0, 0.0, 1.0));\n"
+            "  vec2 uv = v_screen + (v_screen - v_center) * (zoom - 1.0) - n * push * u_uvPerLocal;\n"
+            "  uv = clamp(uv, vec2(0.001), vec2(0.999));\n"
+            "  vec3 col = texture2D(u_texture, uv).rgb + vec3(rand(gl_FragCoord.xy * 1e-3) - 0.5) * NOISE;\n"
+            "  float lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
+            "  col = u_adapt > 0.0 ? col * (1.0 - 0.62 * smoothstep(0.28, 0.95, lum))\n"
+            "                      : mix(col, vec3(1.0), 0.55 * (1.0 - smoothstep(0.05, 0.6, lum)));\n"
+            "  col = mix(col, u_floorColor, u_floor);\n"
+            "  float angle = atan(p.y / u_size.y, p.x / u_size.x);\n"
+            "  col *= sin(angle - u_light) * GLOW_WEIGHT * smoothstep(GLOW_EDGE0, GLOW_EDGE1, dist) + 1.0 + GLOW_BIAS;\n"
+            "  col = mix(col, u_tint.rgb, u_tint.a) + u_look.y + (1.0 - bend) * 0.22;\n"
+            "  float rim = clamp(1.0 - (-sd * u_pixel) / 1.6, 0.0, 1.0);\n"
+            "  col += rim * u_look.x * (0.2 + 0.8 * abs(sin(angle - u_light)));\n"
+            "  gl_FragColor = vec4(col, alpha);\n"
+            "}\n";
+
+        // raw GL so a compile or link failure ends up in the Geode log with the driver's message
+        GLuint compileShader(GLenum type, char const* source, char const* label) {
+            GLuint shader = glCreateShader(type);
+            glShaderSource(shader, 1, &source, nullptr);
+            glCompileShader(shader);
+            GLint ok = 0;
+            glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+            if (!ok) {
+                char message[2048] = {};
+                glGetShaderInfoLog(shader, sizeof(message) - 1, nullptr, message);
+                log::error("liquid glass: {} shader failed: {}", label, message);
+                glDeleteShader(shader);
+                return 0;
+            }
+            return shader;
+        }
+
+        GLuint buildProgram(char const* vertex, char const* fragment, char const* label) {
+            GLuint vs = compileShader(GL_VERTEX_SHADER, vertex, label);
+            GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment, label);
+            if (!vs || !fs) {
+                if (vs) glDeleteShader(vs);
+                if (fs) glDeleteShader(fs);
+                return 0;
+            }
+            GLuint program = glCreateProgram();
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glBindAttribLocation(program, kCCVertexAttrib_Position, "a_position");
+            glBindAttribLocation(program, kCCVertexAttrib_TexCoords, "a_texCoord");
+            glLinkProgram(program);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            GLint ok = 0;
+            glGetProgramiv(program, GL_LINK_STATUS, &ok);
+            if (!ok) {
+                char message[2048] = {};
+                glGetProgramInfoLog(program, sizeof(message) - 1, nullptr, message);
+                log::error("liquid glass: {} program failed to link: {}", label, message);
+                glDeleteProgram(program);
+                return 0;
+            }
+            return program;
+        }
+
+        bool ensurePrograms() {
+            if (g_lensProgram && g_blurProgram) {
+                return true;
+            }
+            if (g_programsFailed) {
+                return false;
+            }
+            g_blurProgram = buildProgram(BLUR_VERTEX, BLUR_FRAGMENT, "blur");
+            g_lensProgram = buildProgram(LENS_VERTEX, LENS_FRAGMENT, "lens");
+            if (!g_blurProgram || !g_lensProgram) {
+                g_programsFailed = true;
+                log::warn("afterflow: liquid glass shaders failed to build, using the flat fallback");
+                return false;
+            }
+            return true;
+        }
+
+        // one separable blur pass from `source` into a new render texture of the given point size
+        CCRenderTexture* blurPass(CCTexture2D* source, float width, float height, float dirX, float dirY) {
+            auto* target = CCRenderTexture::create(static_cast<int>(width), static_cast<int>(height));
+            if (!target) {
+                return nullptr;
+            }
+            auto* texture = target->getSprite()->getTexture();
+            source->setAntiAliasTexParameters();
+            target->begin();
+            ccGLUseProgram(g_blurProgram);
+            glUniform1i(glGetUniformLocation(g_blurProgram, "u_texture"), 0);
+            glUniform2f(glGetUniformLocation(g_blurProgram, "u_direction"), dirX * BLUR_RADIUS, dirY * BLUR_RADIUS);
+            glUniform2f(
+                glGetUniformLocation(g_blurProgram, "u_resolution"),
+                static_cast<float>(texture->getPixelsWide()),
+                static_cast<float>(texture->getPixelsHigh())
+            );
+            ccGLBindTexture2D(source->getName());
+            ccGLBlendFunc(GL_ONE, GL_ZERO);
+            ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position | kCCVertexAttribFlag_TexCoords);
+            GLfloat const quad[8] = { -1.f, -1.f, 1.f, -1.f, -1.f, 1.f, 1.f, 1.f };
+            GLfloat const uvs[8] = { 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 1.f };
+            glVertexAttribPointer(kCCVertexAttrib_Position, 2, GL_FLOAT, GL_FALSE, 0, quad);
+            glVertexAttribPointer(kCCVertexAttrib_TexCoords, 2, GL_FLOAT, GL_FALSE, 0, uvs);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            target->end();
+            texture->setAntiAliasTexParameters();
+            return target;
+        }
+
+        void keepBackdrop(CCRenderTexture* texture) {
+            if (texture) {
+                texture->retain();
+            }
+            if (g_backdrop) {
+                g_backdrop->release();
+            }
+            g_backdrop = texture;
+        }
+
+        // snapshot everything except `hidden`, then blur it (DOWNSCALE, BLUR_ITERATIONS x horizontal + vertical)
+        void captureBackdrop(CCNode* hidden) {
+            if (!getUIGlass()) {
+                return;
+            }
+            auto* scene = CCDirector::get()->getRunningScene();
+            if (!scene || !ensurePrograms()) {
+                return;
+            }
+            auto win = CCDirector::get()->getWinSize();
+            bool wasVisible = hidden && hidden->isVisible();
+            if (hidden) {
+                hidden->setVisible(false);
+            }
+            auto* snapshot = CCRenderTexture::create(static_cast<int>(win.width), static_cast<int>(win.height));
+            if (snapshot) {
+                snapshot->beginWithClear(0.08f, 0.08f, 0.10f, 1.f);
+                scene->visit();
+                snapshot->end();
+            }
+            if (hidden) {
+                hidden->setVisible(wasVisible);
+            }
+            if (!snapshot) {
+                return;
+            }
+            float const width = std::max(8.f, win.width * DOWNSCALE);
+            float const height = std::max(8.f, win.height * DOWNSCALE);
+            CCRenderTexture* current = snapshot;
+            for (int pass = 0; pass < BLUR_ITERATIONS && current; ++pass) {
+                auto* horizontal = blurPass(current->getSprite()->getTexture(), width, height, 1.f, 0.f);
+                current = horizontal ? blurPass(horizontal->getSprite()->getTexture(), width, height, 0.f, 1.f) : nullptr;
+            }
+            if (current) {
+                keepBackdrop(current);
+            }
+        }
+
+        bool ready() {
+            return g_backdrop && ensurePrograms();
+        }
+
+        // liquid press: the control under the finger squashes wide and springs back with a little wobble
+        CCPoint g_pressPoint;
+        float g_press = 0.f;
+        float g_pressVelocity = 0.f;
+        float g_pressTarget = 0.f;
+        float g_pressedArea = 1e30f; // area of the smallest control under the finger, last frame
+        float g_pressedAreaNext = 1e30f;
+
+        // a control is a small piece of glass; long thin strips (stage track, slider rails) are containers
+        bool isControl(float w, float h) {
+            return std::min(w, h) <= 64.f && w <= h * 6.f && h <= w * 6.f;
+        }
+
+        // cursor-driven light and hover (desktop); the live timer refreshes the backdrop outside levels
+        CCPoint g_mouse = CCPoint(-1e6f, -1e6f);
+        float g_lightX = 0.f;
+        float g_lightY = 1.f;
+        float g_light = 0.5f; // phase used by the shader; 0.5 is the reference project's fixed light
+        float g_liveTimer = 0.f;
+
+        void steerLight(CCPoint mouse, CCPoint center, float dt) {
+            g_mouse = mouse;
+            float dx = mouse.x - center.x;
+            float dy = mouse.y - center.y;
+            float length = std::sqrt(dx * dx + dy * dy);
+            if (length < 1.f) {
+                return;
+            }
+            float ease = 1.f - std::exp(-6.f * dt);
+            g_lightX += (dx / length - g_lightX) * ease;
+            g_lightY += (dy / length - g_lightY) * ease;
+            g_light = std::atan2(g_lightY, g_lightX) - 1.5707963f;
+        }
+
+        void pressAt(CCPoint worldPoint) {
+            g_pressPoint = worldPoint;
+            g_pressTarget = 1.f;
+        }
+
+        void release() {
+            g_pressTarget = 0.f;
+        }
+
+        void step(float dt) {
+            g_pressedArea = g_pressedAreaNext;
+            g_pressedAreaNext = 1e30f;
+            constexpr float STIFFNESS = 420.f;
+            constexpr float DAMPING = 18.f; // under critical (41) so it overshoots once, like a droplet settling
+            g_pressVelocity += ((g_pressTarget - g_press) * STIFFNESS - g_pressVelocity * DAMPING) * dt;
+            g_press += g_pressVelocity * dt;
+            if (g_pressTarget == 0.f && std::abs(g_press) < 0.001f && std::abs(g_pressVelocity) < 0.01f) {
+                g_press = 0.f;
+                g_pressVelocity = 0.f;
+            }
+        }
+
+        struct Shape {
+            CCRect rect;
+            float radius;
+            ccColor4F tint; // rgb + mix amount
+            float rim;
+            float lift;
+            float floor; // 0 = raw backdrop, 1 = the panel surface (controls sit on the panel)
+        };
+
+        // Holds the glass shapes of one CCDrawNode. It is the node's child at z -1, so the glass renders under the
+        // node's own polygons and labels, and it shares the node's transform.
+        class Batch : public CCNode {
+        public:
+            std::vector<Shape> shapes;
+
+            static Batch* create() {
+                auto* batch = new Batch();
+                if (batch->init()) {
+                    batch->autorelease();
+                    return batch;
+                }
+                delete batch;
+                return nullptr;
+            }
+
+            void draw() override {
+                if (shapes.empty() || !ready()) {
+                    return;
+                }
+                GLuint const program = g_lensProgram;
+                ccGLUseProgram(program);
+                kmMat4 projection;
+                kmMat4 modelView;
+                kmMat4 mvp;
+                kmGLGetMatrix(KM_GL_PROJECTION, &projection);
+                kmGLGetMatrix(KM_GL_MODELVIEW, &modelView);
+                kmMat4Multiply(&mvp, &projection, &modelView);
+                glUniformMatrix4fv(glGetUniformLocation(program, "u_mvp"), 1, GL_FALSE, mvp.mat);
+                glUniform1i(glGetUniformLocation(program, "u_texture"), 0);
+                auto transform = nodeToWorldTransform();
+                float worldScale = std::sqrt(transform.a * transform.a + transform.b * transform.b);
+                float pixel = worldScale * CCDirector::get()->getOpenGLView()->getScaleX();
+                GLint const origin = glGetUniformLocation(program, "u_origin");
+                GLint const size = glGetUniformLocation(program, "u_size");
+                GLint const radius = glGetUniformLocation(program, "u_radius");
+                GLint const tint = glGetUniformLocation(program, "u_tint");
+                GLint const look = glGetUniformLocation(program, "u_look");
+                GLint const floorColor = glGetUniformLocation(program, "u_floorColor");
+                GLint const floorAmount = glGetUniformLocation(program, "u_floor");
+                ccColor3B const surfaceColor = getUISurfaceColor();
+                glUniform3f(floorColor, surfaceColor.r / 255.f, surfaceColor.g / 255.f, surfaceColor.b / 255.f);
+                glUniform1f(glGetUniformLocation(program, "u_pixel"), std::max(pixel, 0.1f));
+                auto win = CCDirector::get()->getWinSize();
+                glUniform2f(glGetUniformLocation(program, "u_uvPerLocal"), worldScale / win.width, worldScale / win.height);
+                // dark UI dims bright backdrops under white text, light UI lifts dark ones under dark text
+                glUniform1f(glGetUniformLocation(program, "u_adapt"), lightSurface() ? -1.f : 1.f);
+                glUniform1f(glGetUniformLocation(program, "u_light"), g_light);
+                ccGLBindTexture2D(g_backdrop->getSprite()->getTexture()->getName());
+                ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position);
+                bool const pressing = std::abs(g_press) > 0.002f;
+                // a press on a container (not on a control) nudges the controls inside it toward the finger
+                CCRect container;
+                bool inContainer = false;
+                CCPoint localPress = CCPointZero;
+                if (pressing) {
+                    localPress = CCPointApplyAffineTransform(g_pressPoint, worldToNodeTransform());
+                    for (auto const& shape : shapes) {
+                        if (!isControl(shape.rect.size.width, shape.rect.size.height) && std::min(shape.rect.size.width, shape.rect.size.height) <= 64.f
+                            && shape.rect.containsPoint(localPress)) {
+                            container = shape.rect;
+                            inContainer = true;
+                        }
+                    }
+                }
+                for (auto const& shape : shapes) {
+                    float x = shape.rect.origin.x;
+                    float y = shape.rect.origin.y;
+                    float w = shape.rect.size.width;
+                    float h = shape.rect.size.height;
+                    float lift = shape.lift;
+                    float rim = shape.rim;
+                    if (isControl(w, h) && CCRectApplyAffineTransform(shape.rect, transform).containsPoint(g_mouse)) {
+                        lift += 0.045f;
+                        rim = std::min(rim + 0.12f, 0.5f);
+                    }
+                    if (pressing && isControl(w, h)) {
+                        auto world = CCRectApplyAffineTransform(shape.rect, transform);
+                        float area = world.size.width * world.size.height;
+                        if (world.containsPoint(g_pressPoint)) {
+                            g_pressedAreaNext = std::min(g_pressedAreaNext, area);
+                            if (area <= g_pressedArea * 1.01f) {
+                                // pressed directly: squash wide and short, brighten
+                                float grow = w * 0.10f * g_press;
+                                float squash = h * 0.08f * g_press;
+                                x -= grow * 0.5f;
+                                w += grow;
+                                y += squash * 0.5f;
+                                h -= squash;
+                                lift += 0.07f * g_press;
+                            }
+                        }
+                        else if (inContainer && g_pressedArea > 1e29f && container.containsPoint(CCPoint(shape.rect.getMidX(), shape.rect.getMidY()))) {
+                            // leaning: slide a little toward the finger and stretch along the way, like a droplet
+                            float pull = std::clamp((localPress.x - shape.rect.getMidX()) * 0.08f, -12.f, 12.f) * g_press;
+                            float stretch = std::abs(pull) * 0.8f;
+                            x += pull - stretch * (pull > 0.f ? 0.f : 1.f);
+                            w += stretch;
+                            float squash = h * 0.05f * std::abs(g_press);
+                            y += squash * 0.5f;
+                            h -= squash;
+                            lift += 0.04f * g_press;
+                        }
+                    }
+                    glUniform2f(origin, x, y);
+                    glUniform2f(size, w, h);
+                    glUniform1f(radius, std::clamp(shape.radius, 1.f, std::min(w, h) * 0.5f));
+                    glUniform4f(tint, shape.tint.r, shape.tint.g, shape.tint.b, shape.tint.a);
+                    glUniform1f(floorAmount, std::clamp(shape.floor, 0.f, 1.f));
+                    glUniform2f(look, rim, lift);
+                    GLfloat const quad[8] = { x, y, x + w, y, x, y + h, x + w, y + h };
+                    glVertexAttribPointer(kCCVertexAttrib_Position, 2, GL_FLOAT, GL_FALSE, 0, quad);
+                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                }
+                CC_INCREMENT_GL_DRAWS(1);
+            }
+        };
+
+        Batch* batchFor(CCDrawNode* node) {
+            if (auto* existing = typeinfo_cast<Batch*>(node->getChildByTag(BATCH_TAG))) {
+                return existing;
+            }
+            auto* batch = Batch::create();
+            node->addChild(batch, -1, BATCH_TAG);
+            return batch;
+        }
+
+        // clear a draw node together with its glass shapes
+        void clear(CCDrawNode* node) {
+            if (!node) {
+                return;
+            }
+            node->clear();
+            if (auto* batch = typeinfo_cast<Batch*>(node->getChildByTag(BATCH_TAG))) {
+                batch->shapes.clear();
+            }
+        }
+    }
+
+    // polygon approximation of the glass, used only when the shaders cannot be built
+    void drawGlassFallback(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth) {
+        float const x = rect.origin.x;
+        float const y = rect.origin.y;
+        float const w = rect.size.width;
+        float const h = rect.size.height;
+        float const minSide = std::min(w, h);
+        float const r = std::clamp(std::max(radius, minSide * 0.34f), 0.f, minSide * 0.5f);
+        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
+        float const weight = std::clamp(fill.a * 6.f, 0.55f, 1.f);
+
+        drawCurvedRectFlat(node, rect, r, fill, none, 0.f);
+        if (minSide >= 16.f) {
+            drawCurvedRectFlat(node, CCRect(x + 1.5f, y + 1.5f, w - 3.f, h * 0.46f), std::max(r - 1.5f, 0.f), { 0.f, 0.f, 0.f, 0.10f * weight }, none, 0.f);
+            // crisp highlight along the top edge: the tell-tale of a glass surface
+            node->drawSegment(
+                CCPoint(x + r * 0.9f, y + h - 0.9f),
+                CCPoint(x + w - r * 0.9f, y + h - 0.9f),
+                1.4f,
+                { 1.f, 1.f, 1.f, 0.34f * weight }
+            );
+            float const bands[3] = { 0.52f, 0.30f, 0.13f };
+            for (float band : bands) {
+                float bandHeight = h * band;
+                drawCurvedRectFlat(
+                    node,
+                    CCRect(x + 1.5f, y + h - 1.5f - bandHeight, w - 3.f, bandHeight),
+                    std::min(std::max(r - 1.5f, 0.f), bandHeight * 0.5f),
+                    { 1.f, 1.f, 1.f, 0.055f * weight },
+                    none,
+                    0.f
+                );
+            }
+        }
+        float const rimAlpha = std::clamp(border.a * 1.15f + 0.10f, 0.20f, 0.85f);
+        ccColor4F rim = { border.r * 0.45f + 0.55f, border.g * 0.45f + 0.55f, border.b * 0.45f + 0.55f, rimAlpha };
+        drawCurvedRectFlat(node, rect, r, none, rim, std::max(borderWidth, 1.f));
+        if (minSide >= 24.f) {
+            drawCurvedRectFlat(node, CCRect(x + 2.4f, y + 2.4f, w - 4.8f, h - 4.8f), std::max(r - 2.4f, 0.f), none, { 1.f, 1.f, 1.f, 0.06f }, 1.f);
+        }
+        if (w >= 40.f && h >= 20.f) {
+            node->drawSegment(CCPoint(x + r * 0.9f, y + h - 1.4f), CCPoint(x + w * 0.55f, y + h - 1.4f), 0.7f, { 1.f, 1.f, 1.f, 0.30f * weight });
+            auto edge = secondaryColor();
+            node->drawSegment(
+                CCPoint(x + w * 0.52f, y + 1.4f),
+                CCPoint(x + w - r * 0.9f, y + 1.4f),
+                0.7f,
+                { edge.r / 255.f, edge.g / 255.f, edge.b / 255.f, 0.28f * weight }
+            );
+        }
+    }
+
+    // every translucent surface goes through here: glass when the style is on and its shaders are live,
+    // per-shape polygon glass when they are not, and the classic flat fill otherwise
+    void drawCurvedRect(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth, float floorAmount = -1.f) {
+        if (fill.a <= 0.001f || fill.a > 0.97f || (border.a <= 0.001f && fill.a <= 0.08f)) {
+            drawCurvedRectFlat(node, rect, radius, fill, border, borderWidth);
+            return;
+        }
+        if (!getUIGlass() || !glass::ensurePrograms()) {
+            drawCurvedRectFlat(node, rect, radius, fill, border, borderWidth);
+            return;
+        }
+        float const minSide = std::min(rect.size.width, rect.size.height);
+        bool const control = minSide <= 64.f;
+        glass::Shape shape;
+        shape.rect = rect;
+        // controls become pills, larger surfaces keep a soft superellipse corner
+        shape.radius = control ? minSide * 0.5f : std::max(radius, 22.f);
+        // the shader samples the level, so a control would show the level through it. Push its
+        // backdrop onto the panel surface instead: it stays glass, it just frosts the panel.
+        shape.floor = floorAmount >= 0.f ? std::clamp(floorAmount, 0.f, 1.f) : (control ? 0.88f : 0.f);
+        shape.tint = { fill.r, fill.g, fill.b, std::clamp(fill.a * (control ? 1.35f : 1.1f), 0.03f, 0.94f) };
+        shape.rim = std::clamp(border.a * 0.9f + (control ? 0.08f : 0.f), 0.05f, 0.4f);
+        shape.lift = control ? 0.03f : 0.f;
+        glass::batchFor(node)->shapes.push_back(shape);
     }
 
     CCRect customAddRect() {
@@ -3041,26 +3737,30 @@ finally {
     }
 
     CCRect configButtonRect(int index) {
-        float x = (index == 0) ? CONFIG_BUTTON_X
-            : (index == 1 ? CONFIG_EXPORT_X : CONFIG_EXPORT_X + CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP);
-        return CCRect(x, CONFIG_BUTTON_Y - CONFIG_BUTTON_HEIGHT * 0.5f, CONFIG_BUTTON_WIDTH, CONFIG_BUTTON_HEIGHT);
+        float const inner = CONTENT_WIDTH - 32.f;
+        float const statusWidth = 190.f;
+        float const width = (inner - statusWidth - 2.f * CONFIG_BUTTON_GAP) / 3.f;
+        float const x = CONTENT_X + 16.f + static_cast<float>(index) * (width + CONFIG_BUTTON_GAP);
+        return CCRect(x, CONFIG_BUTTON_Y - CONFIG_BUTTON_HEIGHT * 0.5f, width, CONFIG_BUTTON_HEIGHT);
     }
 
     CCRect swatchRect(int index) {
-        int const row = index / THEMES_PER_ROW;
-        int const column = index % THEMES_PER_ROW;
+        float const centerX = SWATCH_X + static_cast<float>(index) * SWATCH_PITCH;
         return CCRect(
-            SWATCH_X + static_cast<float>(column) * (SWATCH_WIDTH + SWATCH_GAP),
-            SWATCH_Y - static_cast<float>(row) * (SWATCH_HEIGHT + SWATCH_ROW_GAP),
-            SWATCH_WIDTH,
-            SWATCH_HEIGHT
+            centerX - SWATCH_HIT * 0.5f,
+            SWATCH_Y - SWATCH_HIT * 0.5f,
+            SWATCH_HIT,
+            SWATCH_HIT
         );
     }
 
     CCRect settingsCellRect(int index) {
         float const innerWidth = CONTENT_WIDTH - 32.f;
-        if (index == 0) {
-            return CCRect(CONTENT_X + 16.f, SETTINGS_ROW_Y[0] - 22.f, innerWidth, 44.f);
+        // the glow toggle and the style toggle share the top row, two plain stepper cells sit under them
+        if (index == 0 || index == 3) {
+            float const width = (innerWidth - SETTINGS_CELL_GAP) * 0.5f;
+            float const x = CONTENT_X + 16.f + (index == 3 ? width + SETTINGS_CELL_GAP : 0.f);
+            return CCRect(x, SETTINGS_ROW_Y[0] - 22.f, width, 44.f);
         }
         int const column = index - 1;
         return CCRect(
@@ -3179,10 +3879,10 @@ finally {
             drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 238), panelTint(44), 1.f);
         }
         else if (isTinted) {
-            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 30), color4(accentColor(), 95), 1.f);
+            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 18), color4(accentColor(), 112), 1.f);
         }
         else {
-            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, panelTint(10), panelTint(30), 1.f);
+            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, panelTint(6), panelTint(20), 1.f);
         }
         button->addChild(background);
 
@@ -3445,14 +4145,26 @@ finally {
         return CCRect(MARGIN, HEADER_Y - 20.f, 150.f, 40.f);
     }
 
-    CCRect tutorialRectFor(int kind) {
+    CCRect tutorialRectFor(int kind, int const* tabOrder) {
         switch (kind) {
             case TF_LOGO: return logoRect();
             case TF_HEADER: return CCRect(CONTENT_RIGHT - 190.f, HEADER_Y - 18.f, 190.f, 36.f);
             case TF_DISMISS: return CCRect(DISMISS_X, DISMISS_Y, DISMISS_WIDTH, DISMISS_HEIGHT);
             case TF_TAB0:
             case TF_TAB1:
-            case TF_TAB2: return tabSlotRect(kind - TF_TAB0);
+            case TF_TAB2: {
+                int const id = kind - TF_TAB0;
+                int slot = id;
+                if (tabOrder) {
+                    for (int index = 0; index < TAB_COUNT; ++index) {
+                        if (tabOrder[index] == id) {
+                            slot = index;
+                            break;
+                        }
+                    }
+                }
+                return tabSlotRect(slot);
+            }
             case TF_LOGPANE: return CCRect(LOG_X, 250.f, LOG_WIDTH, CARD_TOP - 250.f);
             case TF_COPY: return CCRect(COPY_X, COPY_Y, COPY_WIDTH, COPY_HEIGHT);
             case TF_STAGETRACK: return CCRect(STAGE_TRACK_X, STAGE_TRACK_Y, STAGE_TRACK_WIDTH, STAGE_TRACK_HEIGHT);
@@ -3462,10 +4174,10 @@ finally {
                 STAGE_BAR_WIDTH + 14.f, STAGE_TIMING_ALL_Y - STAGE_TIMING_WAVE_Y + 40.f
             );
             case TF_SWATCHES: return CCRect(
-                SWATCH_X,
-                SWATCH_Y - static_cast<float>(THEME_ROW_COUNT - 1) * (SWATCH_HEIGHT + SWATCH_ROW_GAP),
-                static_cast<float>(THEMES_PER_ROW) * SWATCH_WIDTH + static_cast<float>(THEMES_PER_ROW - 1) * SWATCH_GAP,
-                static_cast<float>(THEME_ROW_COUNT) * SWATCH_HEIGHT + static_cast<float>(THEME_ROW_COUNT - 1) * SWATCH_ROW_GAP
+                SWATCH_X - SWATCH_HIT * 0.5f,
+                SWATCH_Y - SWATCH_HIT * 0.5f,
+                static_cast<float>(THEME_COUNT - 1) * SWATCH_PITCH + SWATCH_HIT,
+                SWATCH_HIT
             );
             case TF_CONFIG: {
                 auto first = configButtonRect(0);
@@ -3599,6 +4311,9 @@ finally {
         void tutorialFrame(float dt);
         void clearTutorialLayer();
         void drawTabIndicator();
+        int tabSlotOfId(int id) const;
+        int tabSlotAtX(float x) const;
+        void layoutTabLabels();
         void animTick(float dt);
         HitTarget tutorialHit(CCPoint const& point) const;
         void beginTickEdit(int row);
@@ -3703,6 +4418,9 @@ finally {
         CCLabelBMFont* m_customAddLabel = nullptr;
         CCLabelBMFont* m_customRemoveLabel = nullptr;
         CCLabelBMFont* m_settingsHeaderLabel = nullptr;
+        CCLabelBMFont* m_themeCaptionLabel = nullptr;
+        CCLabelBMFont* m_themeValueLabel = nullptr;
+        CCLabelBMFont* m_settingsNameLabels[SETTINGS_CELL_COUNT] = {};
         CCLabelBMFont* m_settingsValueLabels[SETTINGS_CELL_COUNT] = {};
         CCLabelBMFont* m_settingsStepLabels[4] = {};
         CCLabelBMFont* m_settingsHintLabel = nullptr;
@@ -3740,6 +4458,13 @@ finally {
         float m_logViewDragStartY = 0.f;
         float m_logViewDragBase = 0.f;
         int m_activeTab = 0;
+        // slot -> tab id, so the tab bar itself can be reordered by dragging a tab
+        // the bar never reorders: slots 0..3 always read log, stage, modes, settings
+        int const m_tabOrder[TAB_COUNT] = { 0, 1, 3, 2 };
+        int m_tabDragSlot = -1;
+        bool m_tabDragActive = false;
+        float m_tabDragStartX = 0.f;
+        float m_tabDragX = 0.f;
         CCDrawNode* m_chipBar = nullptr;
         CCLabelBMFont* m_chipLabels[CHIP_COUNT] = {};
         CCNode* m_stageBackButton = nullptr;
@@ -3939,7 +4664,10 @@ finally {
             m_toolsTitleLabels[index] = nullptr;
             m_toolsDescLabels[index] = nullptr;
         }
+        m_themeCaptionLabel = nullptr;
+        m_themeValueLabel = nullptr;
         for (int index = 0; index < THEME_COUNT; ++index) { m_settingsThemeLabels[index] = nullptr; }
+        for (int index = 0; index < SETTINGS_CELL_COUNT; ++index) { m_settingsNameLabels[index] = nullptr; }
         for (int index = 0; index < SETTINGS_CELL_COUNT; ++index) { m_settingsValueLabels[index] = nullptr; }
         for (int index = 0; index < 4; ++index) { m_settingsStepLabels[index] = nullptr; }
         ccColor3B surface = getUISurfaceColor();
@@ -3967,19 +4695,28 @@ finally {
 
         m_shell = makeDrawNode();
         m_deck->addChild(m_shell, 1);
-        drawCurvedRect(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
-        drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 252), panelTint(26), 1.f);
-        drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(surface, 255), panelTint(18), 1.f);
+        // the shadow stays under the frosted backdrop so it never tints the glass itself
+        drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
+        if (getUIGlass()) {
+            // primary glass: the panel itself, tinted dark enough for text; secondary glass: the lighter content card
+            // frosted, but solid enough that whatever is behind cannot wash out the text
+            drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 198), color4(255, 255, 255, 80), 1.f);
+            drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(surface, lightSurface() ? 228 : 210), panelTint(48), 1.f);
+        }
+        else {
+            drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 252), panelTint(26), 1.f);
+            drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(surface, 255), panelTint(18), 1.f);
+        }
 
         m_tabBar = makeDrawNode();
         m_deck->addChild(m_tabBar, 2);
-        for (int tabIndex = 0; tabIndex < TAB_COUNT; ++tabIndex) {
-            auto slot = tabSlotRect(tabIndex);
-            if (auto* tabLabel = makeLabel(tabName(tabIndex), true, 0.66f, faintTextColor())) {
+        for (int tabSlot = 0; tabSlot < TAB_COUNT; ++tabSlot) {
+            auto slot = tabSlotRect(tabSlot);
+            if (auto* tabLabel = makeLabel(tabName(m_tabOrder[tabSlot]), true, 0.66f, faintTextColor())) {
                 tabLabel->setAnchorPoint(CCPoint(0.5f, 0.5f));
                 tabLabel->setPosition(CCPoint(slot.getMidX(), TAB_LABEL_Y));
                 m_deck->addChild(tabLabel, 3);
-                m_tabLabels[tabIndex] = tabLabel;
+                m_tabLabels[tabSlot] = tabLabel;
             }
         }
 
@@ -4155,7 +4892,7 @@ finally {
             m_customRemoveLabel = removeLabel;
         }
 
-        m_settingsHeaderLabel = makeLabel("appearance", true, 0.62f, logTextColor());
+        m_settingsHeaderLabel = makeLabel("appearance", true, 0.58f, faintTextColor());
         m_settingsHeaderLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_settingsHeaderLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
         m_deck->addChild(m_settingsHeaderLabel, 3);
@@ -4163,26 +4900,29 @@ finally {
         m_settingsBar = makeDrawNode();
         m_deck->addChild(m_settingsBar, 1);
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
-            drawCurvedRect(
-                m_settingsBar,
-                settingsCellRect(cell),
-                7.f,
-                panelTint(8),
-                panelTint(22),
-                1.f
-            );
+            drawCurvedRect(m_settingsBar, settingsCellRect(cell), 10.f, panelTint(11), panelTint(22), 1.f);
         }
-        for (int cell = 1; cell < SETTINGS_CELL_COUNT; ++cell) {
+        for (int cell = 1; cell < SETTINGS_STEP_CELL_COUNT; ++cell) {
             for (int which = 0; which < 2; ++which) {
-                drawCurvedRect(
-                    m_settingsBar,
-                    settingsStepRect(cell, which == 1),
-                    6.f,
-                    color4(accentColor(), 26),
-                    color4(accentColor(), 90),
-                    1.f
-                );
+                drawCurvedRect(m_settingsBar, settingsStepRect(cell, which == 1), 6.f, panelTint(12), panelTint(26), 1.f);
             }
+        }
+
+        // hairlines give the page a spine
+        drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_TOP, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
+        drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_BOTTOM, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
+
+        if (auto* themeLabel = makeLabel("theme", true, 0.52f, faintTextColor())) {
+            themeLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            themeLabel->setPosition(CCPoint(CONTENT_X + 20.f, THEME_LABEL_Y));
+            m_deck->addChild(themeLabel, 3);
+            m_themeCaptionLabel = themeLabel;
+        }
+        if (auto* themeName = makeLabel("", false, 0.56f, accentColor())) {
+            themeName->setAnchorPoint(CCPoint(1.f, 0.5f));
+            themeName->setPosition(CCPoint(CONTENT_RIGHT - 20.f, THEME_LABEL_Y));
+            m_deck->addChild(themeName, 3);
+            m_themeValueLabel = themeName;
         }
 
         m_themeSwatches = makeDrawNode();
@@ -4190,51 +4930,40 @@ finally {
         ccColor3B currentPrimary = getUIPrimaryColor();
         for (int index = 0; index < THEME_COUNT; ++index) {
             auto rect = swatchRect(index);
+            CCPoint const center(rect.getMidX(), rect.getMidY());
             ccColor3B themePrimary = hexColor(THEMES[index].primary);
-            ccColor3B themeSurface = hexColor(THEMES[index].surface);
-            ccColor3B themeText = hexColor(THEMES[index].text);
             bool selected = themePrimary.r == currentPrimary.r
                 && themePrimary.g == currentPrimary.g
                 && themePrimary.b == currentPrimary.b;
-            drawCurvedRect(
-                m_themeSwatches,
-                rect,
-                6.f,
-                color4(themeSurface, 255),
-                selected ? color4(accentColor(), 235) : panelTint(34),
-                selected ? 2.f : 1.f
-            );
-            m_themeSwatches->drawCircle(
-                CCPoint(rect.getMinX() + 14.f, rect.getMidY()),
-                6.f,
-                color4(themePrimary, 255),
-                0.f,
-                color4(0, 0, 0, 0),
-                22
-            );
-            if (auto* swatchLabel = makeLabel(THEMES[index].name, false, 0.48f, themeText)) {
-                swatchLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-                swatchLabel->setPosition(CCPoint(rect.getMinX() + 24.f, rect.getMidY()));
-                fitLabelToWidth(swatchLabel, rect.size.width - 30.f);
-                m_deck->addChild(swatchLabel, 3);
-                m_settingsThemeLabels[index] = swatchLabel;
+            m_themeSwatches->drawCircle(center, SWATCH_RADIUS, color4(themePrimary, 255), 1.f, panelTint(52), 28);
+            if (selected) {
+                m_themeSwatches->drawCircle(center, SWATCH_RADIUS + 5.f, color4(0, 0, 0, 0), 2.f, color4(accentColor(), 240), 32);
             }
         }
 
-        char const* settingsNames[SETTINGS_CELL_COUNT] = { "glow", "panel", "font" };
+        char const* settingsNames[SETTINGS_CELL_COUNT] = { "glow", "panel", "font", "style" };
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
             auto rect = settingsCellRect(cell);
-            if (auto* name = makeLabel(settingsNames[cell], false, 0.72f, softTextColor())) {
+            if (auto* name = makeLabel(settingsNames[cell], false, 0.62f, softTextColor())) {
                 name->setAnchorPoint(CCPoint(0.f, 0.5f));
-                name->setPosition(CCPoint(rect.getMinX() + 18.f, rect.getMidY()));
+                name->setPosition(CCPoint(rect.getMinX() + 16.f, rect.getMidY()));
                 m_deck->addChild(name, 3);
-                m_settingsValueLabels[cell] = name;
+                m_settingsNameLabels[cell] = name;
+            }
+            float const valueRight = (cell == 1 || cell == 2)
+                ? settingsStepRect(cell, false).getMinX() - 10.f
+                : rect.getMaxX() - 16.f;
+            if (auto* value = makeLabel("", false, 0.62f, logTextColor())) {
+                value->setAnchorPoint(CCPoint(1.f, 0.5f));
+                value->setPosition(CCPoint(valueRight, rect.getMidY()));
+                m_deck->addChild(value, 3);
+                m_settingsValueLabels[cell] = value;
             }
         }
-        for (int cell = 1; cell < SETTINGS_CELL_COUNT; ++cell) {
+        for (int cell = 1; cell < SETTINGS_STEP_CELL_COUNT; ++cell) {
             for (int which = 0; which < 2; ++which) {
                 auto rect = settingsStepRect(cell, which == 1);
-                if (auto* glyph = makeLabel(which == 1 ? "+" : "-", false, 0.62f, accentColor())) {
+                if (auto* glyph = makeLabel(which == 1 ? "+" : "-", false, 0.6f, softTextColor())) {
                     glyph->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
                     m_deck->addChild(glyph, 3);
                     m_settingsStepLabels[(cell - 1) * 2 + which] = glyph;
@@ -4247,8 +4976,8 @@ finally {
         m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), "tutorial", false, false, 0.58f, true);
 
         m_configStatusLabel = makeLabel("", false, 0.54f, faintTextColor());
-        m_configStatusLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_configStatusLabel->setPosition(CCPoint(configButtonRect(2).getMaxX() + 14.f, CONFIG_BUTTON_Y));
+        m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
+        m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT - 18.f, CONFIG_BUTTON_Y));
         m_deck->addChild(m_configStatusLabel, 3);
 
         m_modeTicksPane = CCNode::create();
@@ -4258,20 +4987,21 @@ finally {
         m_modeTicksBar = makeDrawNode();
         m_modeTicksPane->addChild(m_modeTicksBar, 1);
         for (int index = 0; index < MODE_TICK_COUNT; ++index) {
-            drawCurvedRect(m_modeTicksBar, modeTickCellRect(index), 7.f, panelTint(8), panelTint(22), 1.f);
+            // the tile sits on the content card, so its glass frosts the card instead of the level: the
+            // surface stays readable whatever is behind the panel
+            drawCurvedRect(m_modeTicksBar, modeTickCellRect(index), 7.f, panelTint(8), panelTint(34), 1.f, 0.82f);
             for (int which = 0; which < 4; ++which) {
                 drawCurvedRect(
                     m_modeTicksBar,
                     modeTickStepRect(index, which),
                     6.f,
-                    color4(accentColor(), 26),
-                    color4(accentColor(), 90),
+                    color4(accentColor(), 34),
+                    color4(accentColor(), 130),
                     1.f
                 );
             }
         }
         drawCurvedRect(m_modeTicksBar, modeTicksAutoRect(), 7.f, panelTint(10), panelTint(28), 1.f);
-
         if (auto* header = makeLabel("ticks per mode", true, 0.62f, logTextColor())) {
             header->setAnchorPoint(CCPoint(0.f, 0.5f));
             header->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
@@ -4363,10 +5093,9 @@ finally {
             button->setAnchorPoint(CCPoint(0.5f, 0.5f));
             button->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
             auto* back = makeDrawNode();
-            ccColor3B gold = color3(255, 214, 72);
-            drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, color4(gold, 34), color4(gold, 130), 1.f);
+            drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, panelTint(6), panelTint(18), 1.f);
             button->addChild(back);
-            if (auto* label = makeLabel("credits", false, 0.5f, gold)) {
+            if (auto* label = makeLabel("credits", false, 0.5f, softTextColor())) {
                 label->setPosition(CCPoint(rect.size.width * 0.5f, rect.size.height * 0.5f));
                 fitLabelToWidth(label, rect.size.width - 10.f);
                 button->addChild(label);
@@ -4410,8 +5139,12 @@ finally {
         }
         m_safeArea = safeArea;
 
-        float fitScale = std::min(0.86f * safeArea.size.width / DECK_WIDTH, 0.86f * safeArea.size.height / DECK_HEIGHT);
-        float comfortableScale = std::min(fitScale, 0.94f);
+        // phones have far less usable width, so they get almost the whole safe area and a higher size cap
+        bool const mobile = isMobileHost();
+        float const fitMargin = mobile ? 0.97f : 0.86f;
+        float const comfortCap = mobile ? 1.f : 0.94f;
+        float fitScale = std::min(fitMargin * safeArea.size.width / DECK_WIDTH, fitMargin * safeArea.size.height / DECK_HEIGHT);
+        float comfortableScale = std::min(fitScale, comfortCap);
         m_deckScale = std::min(std::max(comfortableScale * getUIPanelScale(), 0.2f), fitScale);
         m_deck->setScale(m_deckScale);
         m_deck->setPosition(CCPoint(safeArea.getMidX(), safeArea.getMidY()));
@@ -4740,7 +5473,7 @@ finally {
         if (!m_chipBar) {
             return;
         }
-        m_chipBar->clear();
+        glass::clear(m_chipBar);
         bool values[CHIP_COUNT] = { state.consoleEnabled, state.waveMarginEnabled, state.showPathEnabled };
         for (int index = 0; index < CHIP_COUNT; ++index) {
             auto cell = chipRect(index);
@@ -4768,29 +5501,39 @@ finally {
         if (m_activeTab >= TAB_COUNT) { m_activeTab = TAB_COUNT - 1; }
 
         if (m_tabBar) {
-            auto slot = tabSlotRect(m_activeTab);
-            m_tabIndTarget = slot.getMinX() + 18.f;
+            auto slot = tabSlotRect(tabSlotOfId(m_activeTab));
+            m_tabIndTarget = slot.getMidX() - TAB_IND_WIDTH * 0.5f;
             if (m_tabIndX < 0.f || !m_isOpen) {
                 m_tabIndX = m_tabIndTarget;
             }
             drawTabIndicator();
         }
 
-        for (int index = 0; index < TAB_COUNT; ++index) {
-            if (m_tabLabels[index]) {
-                bool isActive = index == m_activeTab;
-                m_tabLabels[index]->stopAllActions();
-                m_tabLabels[index]->setColor(isActive ? onSurfaceStrong() : faintTextColor());
-                m_tabLabels[index]->setOpacity(isActive ? 255 : 185);
-                if (isActive && m_lastAppliedTab >= 0 && m_lastAppliedTab != m_activeTab && m_isOpen) {
-                    m_tabLabels[index]->setOpacity(110);
-                    m_tabLabels[index]->runAction(CCFadeTo::create(0.22f, 255));
-                }
+        layoutTabLabels();
+        if (auto* active = m_tabLabels[tabSlotOfId(m_activeTab)]) {
+            if (m_lastAppliedTab >= 0 && m_lastAppliedTab != m_activeTab && m_isOpen) {
+                active->setOpacity(110);
+                active->runAction(CCFadeTo::create(0.22f, 255));
             }
         }
         m_lastAppliedTab = m_activeTab;
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
 
+        if (m_modeTicksBar) { m_modeTicksBar->setVisible(true); }
+        for (int index = 0; index < MODE_TICK_COUNT; ++index) {
+            if (m_modeTickNameLabels[index]) { m_modeTickNameLabels[index]->setVisible(true); }
+            if (m_modeTickValueLabels[index]) { m_modeTickValueLabels[index]->setVisible(true); }
+            if (m_modeTickIcons[index]) { m_modeTickIcons[index]->setVisible(true); }
+        }
+        for (int index = 0; index < MODE_TICK_COUNT * 4; ++index) {
+            if (m_modeTickBtnLabels[index]) { m_modeTickBtnLabels[index]->setVisible(true); }
+        }
+        if (m_modeTicksHeaderLabel) {
+            m_modeTicksHeaderLabel->setString("ticks per mode");
+        }
+        if (m_modeTicksHintLabel) {
+            m_modeTicksHintLabel->setString("top row -5 / +5, bottom row - / +, tap the tile for auto");
+        }
         bool const showLog = m_activeTab == 0;
         bool const showStage = m_activeTab == 1;
         bool const showSettings = m_activeTab == 2;
@@ -4831,6 +5574,8 @@ finally {
         if (m_settingsBar) { m_settingsBar->setVisible(showSettings); }
         if (m_themeSwatches) { m_themeSwatches->setVisible(showSettings); }
         if (m_settingsHintLabel) { m_settingsHintLabel->setVisible(showSettings); }
+        if (m_themeCaptionLabel) { m_themeCaptionLabel->setVisible(showSettings); }
+        if (m_themeValueLabel) { m_themeValueLabel->setVisible(showSettings); }
         if (m_modeIconContainer) { m_modeIconContainer->setVisible(showSettings); }
         if (m_importButton) { m_importButton->setVisible(showSettings); }
         if (m_exportButton) { m_exportButton->setVisible(showSettings); }
@@ -4838,6 +5583,7 @@ finally {
         if (m_creditsButton) { m_creditsButton->setVisible(showSettings); }
         if (m_configStatusLabel) { m_configStatusLabel->setVisible(showSettings); }
         for (int i = 0; i < SETTINGS_CELL_COUNT; ++i) {
+            if (m_settingsNameLabels[i]) { m_settingsNameLabels[i]->setVisible(showSettings); }
             if (m_settingsValueLabels[i]) { m_settingsValueLabels[i]->setVisible(showSettings); }
         }
         for (int i = 0; i < 4; ++i) {
@@ -4884,7 +5630,7 @@ finally {
             m_statusLabel->setPosition(CCPoint(pillX + 24.f, centerY));
 
             if (m_statusBeacon) {
-                m_statusBeacon->clear();
+                glass::clear(m_statusBeacon);
                 drawCurvedRect(
                     m_statusBeacon,
                     CCRect(pillX, centerY - STATUS_HEIGHT * 0.5f, pillWidth, STATUS_HEIGHT),
@@ -4899,7 +5645,7 @@ finally {
         }
 
         if (m_stageTrack) {
-            m_stageTrack->clear();
+            glass::clear(m_stageTrack);
             drawCurvedRect(
                 m_stageTrack,
                 CCRect(STAGE_TRACK_X, STAGE_TRACK_Y, STAGE_TRACK_WIDTH, STAGE_TRACK_HEIGHT),
@@ -5193,7 +5939,7 @@ finally {
         }
 
         if (m_logHighlight) {
-            m_logHighlight->clear();
+            glass::clear(m_logHighlight);
             if (!logs.empty() && paneScroll == 0) {
                 float latestY = LOG_LINE_START_Y - static_cast<float>(LOG_LINE_COUNT - 1) * LOG_LINE_STEP;
                 drawCurvedRect(
@@ -5237,7 +5983,7 @@ finally {
                 m_logViewCountLabel->setString(countText.c_str());
             }
             if (m_logViewBar) {
-                m_logViewBar->clear();
+                glass::clear(m_logViewBar);
                 drawLogScrollbar(
                     m_logViewBar,
                     CCRect(LOG_VIEW_CARD_WIDTH - 20.f, 20.f, 3.f, LOG_VIEW_CARD_HEIGHT - 100.f),
@@ -5248,18 +5994,36 @@ finally {
             }
         }
 
+        bool const glowOn = getUIGlow();
+        bool const glassOn = getUIGlass();
         if (m_settingsValueLabels[0]) {
-            bool glowOn = getUIGlow();
-            m_settingsValueLabels[0]->setString(glowOn ? "glow  on" : "glow  off");
-            m_settingsValueLabels[0]->setColor(glowOn ? logTextColor() : faintTextColor());
+            m_settingsValueLabels[0]->setString(glowOn ? "on" : "off");
+            m_settingsValueLabels[0]->setColor(glowOn ? accentColor() : faintTextColor());
         }
         if (m_settingsValueLabels[1]) {
-            m_settingsValueLabels[1]->setString(fmt::format("panel  {}%", std::lround(getUIPanelScale() * 100.f)).c_str());
-            m_settingsValueLabels[1]->setColor(logTextColor());
+            m_settingsValueLabels[1]->setString(fmt::format("{}%", std::lround(getUIPanelScale() * 100.f)).c_str());
+            m_settingsValueLabels[1]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[2]) {
-            m_settingsValueLabels[2]->setString(fmt::format("font  {}%", std::lround(getUIFontScale() * 100.f)).c_str());
-            m_settingsValueLabels[2]->setColor(logTextColor());
+            m_settingsValueLabels[2]->setString(fmt::format("{}%", std::lround(getUIFontScale() * 100.f)).c_str());
+            m_settingsValueLabels[2]->setColor(onSurfaceStrong());
+        }
+        if (m_settingsValueLabels[3]) {
+            m_settingsValueLabels[3]->setString(glassOn ? "glass" : "classic");
+            m_settingsValueLabels[3]->setColor(glassOn ? accentColor() : faintTextColor());
+        }
+        if (m_themeValueLabel) {
+            ccColor3B const primary = getUIPrimaryColor();
+            char const* themeName = "";
+            for (int index = 0; index < THEME_COUNT; ++index) {
+                ccColor3B const candidate = hexColor(THEMES[index].primary);
+                if (candidate.r == primary.r && candidate.g == primary.g && candidate.b == primary.b) {
+                    themeName = THEMES[index].name;
+                    break;
+                }
+            }
+            m_themeValueLabel->setString(themeName);
+            m_themeValueLabel->setColor(themeName[0] ? accentColor() : faintTextColor());
         }
 
         int const modeNow = activeModeIndex();
@@ -5337,6 +6101,7 @@ finally {
         }
         pauseForPanel();
         layout();
+        glass::captureBackdrop(this);
         refresh();
         schedule(schedule_selector(AfterflowOverlay::tickRefresh), 0.2f);
         schedule(schedule_selector(AfterflowOverlay::animTick));
@@ -5360,6 +6125,7 @@ finally {
         if (!m_isOpen) {
             return;
         }
+        glass::release();
         closeCreditsLayer();
         closeLogLayer();
         endTickEdit();
@@ -5557,6 +6323,16 @@ finally {
             int stageSlot = -1;
             m_pressedTarget = hitTest(deckPoint, &stageSlot);
             m_pressedStageSlot = stageSlot;
+            m_tabDragSlot = -1;
+            m_tabDragActive = false;
+            if (m_pressedTarget == HitTarget::Tab) {
+                m_tabDragSlot = stageSlot;
+                m_tabDragStartX = deckPoint.x;
+                m_tabDragX = deckPoint.x;
+            }
+            if (m_pressedTarget != HitTarget::None) {
+                glass::pressAt(touch->getLocation());
+            }
             if (m_pressedTarget == HitTarget::LogPane) {
                 m_logDragging = true;
                 m_logDragMoved = false;
@@ -5633,6 +6409,33 @@ finally {
             return;
         }
 
+        if (m_tabDragSlot >= 0) {
+            CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
+            if (!m_tabDragActive && std::abs(deckPoint.x - m_tabDragStartX) > TAB_DRAG_SLOP) {
+                m_tabDragActive = true;
+                restorePressed();
+                glass::release();
+                // start the drag from the tab that was pressed so the pill and the page always agree
+                if (m_activeTab != m_tabOrder[m_tabDragSlot]) {
+                    m_activeTab = m_tabOrder[m_tabDragSlot];
+                    applyTab();
+                    refresh();
+                }
+            }
+            if (m_tabDragActive) {
+                m_tabDragX = std::clamp(deckPoint.x, CONTENT_X, CONTENT_X + CONTENT_WIDTH);
+                int const targetSlot = tabSlotAtX(m_tabDragX);
+                if (targetSlot != m_tabDragSlot) {
+                    m_tabDragSlot = targetSlot;
+                    m_activeTab = m_tabOrder[targetSlot];
+                    applyTab();
+                    refresh();
+                }
+                drawTabIndicator();
+            }
+            return;
+        }
+
         if (m_draggingSlider) {
             if (m_isOpen) {
                 setSliderFromX(m_deck->convertToNodeSpace(touch->getLocation()).x);
@@ -5697,6 +6500,26 @@ finally {
                 }
             }
             return;
+        }
+
+        if (m_tabDragSlot >= 0) {
+            bool const dragged = m_tabDragActive;
+            float const pillLeft = std::clamp(
+                m_tabDragX - TAB_IND_WIDTH * 0.5f,
+                CONTENT_X + 14.f,
+                CONTENT_X + CONTENT_WIDTH - 14.f - TAB_IND_WIDTH
+            );
+            m_tabDragSlot = -1;
+            m_tabDragActive = false;
+            if (dragged) {
+                m_tabIndX = pillLeft;
+                m_pressedTarget = HitTarget::None;
+                restorePressed();
+                applyTab();
+                refresh();
+                return;
+            }
+            layoutTabLabels();
         }
 
         if (!m_isOpen) {
@@ -5796,6 +6619,18 @@ finally {
             }
             if (m_launcherMoved) {
                 saveLauncherPosition();
+            }
+        }
+        if (m_tabDragSlot >= 0) {
+            bool const dragged = m_tabDragActive;
+            m_tabDragSlot = -1;
+            m_tabDragActive = false;
+            if (dragged) {
+                applyTab();
+                drawTabIndicator();
+            }
+            else {
+                layoutTabLabels();
             }
         }
         restorePressed();
@@ -6022,16 +6857,16 @@ finally {
         std::vector<CCRect> avoid;
         for (int kind : { step.cursor, step.focus, step.cursor2 }) {
             if (kind >= 0) {
-                avoid.push_back(tutorialRectFor(kind));
+                avoid.push_back(tutorialRectFor(kind, m_tabOrder));
             }
         }
         m_tutCardTarget = tutorialPickCardOrigin(m_tutCardH, avoid, step.cursor < 0);
 
         if (step.cursor >= 0) {
-            m_tutSpotTarget = tutorialRectFor(step.cursor);
+            m_tutSpotTarget = tutorialRectFor(step.cursor, m_tabOrder);
         }
         else {
-            m_tutSpotTarget = tutorialRectFor(step.focus);
+            m_tutSpotTarget = tutorialRectFor(step.focus, m_tabOrder);
             m_tutPhase = 2;
         }
     }
@@ -6059,7 +6894,7 @@ finally {
 
         float pressScale = 1.f;
         if (m_tutKindNow >= 0) {
-            CCRect targetRect = tutorialRectFor(m_tutKindNow);
+            CCRect targetRect = tutorialRectFor(m_tutKindNow, m_tabOrder);
             CCPoint goal(targetRect.getMidX(), targetRect.getMidY());
             if (m_tutPhase == 0) {
                 float dx = goal.x - m_tutCursorPos.x;
@@ -6074,7 +6909,7 @@ finally {
                     }
                     else {
                         m_tutPhase = 2;
-                        m_tutSpotTarget = tutorialRectFor(m_tutFocusNow);
+                        m_tutSpotTarget = tutorialRectFor(m_tutFocusNow, m_tabOrder);
                     }
                 }
                 else {
@@ -6097,7 +6932,7 @@ finally {
                         applyTab();
                         refresh();
                     }
-                    m_tutSpotTarget = tutorialRectFor(m_tutFocusNow);
+                    m_tutSpotTarget = tutorialRectFor(m_tutFocusNow, m_tabOrder);
                 }
                 if (m_tutPhaseTime >= 0.34f) {
                     m_tutPhase = 2;
@@ -6111,7 +6946,7 @@ finally {
                     m_tutKind2 = -1;
                     m_tutTapNow = false;
                     m_tutFocusNow = m_tutKindNow;
-                    m_tutSpotTarget = tutorialRectFor(m_tutKindNow);
+                    m_tutSpotTarget = tutorialRectFor(m_tutKindNow, m_tabOrder);
                     m_tutPhase = 0;
                 }
             }
@@ -6122,7 +6957,7 @@ finally {
         m_tutCursor->setScale(1.3f * m_tutCursorVis * pressScale);
         m_tutCursor->setVisible(m_tutCursorVis > 0.03f);
 
-        m_tutFx->clear();
+        glass::clear(m_tutFx);
         if (m_tutRippleT >= 0.f) {
             m_tutRippleT += dt;
             float t = m_tutRippleT / 0.55f;
@@ -6150,7 +6985,7 @@ finally {
         m_tutSpot.size.width = ease(m_tutSpot.size.width, m_tutSpotTarget.size.width, 9.f);
         m_tutSpot.size.height = ease(m_tutSpot.size.height, m_tutSpotTarget.size.height, 9.f);
 
-        m_tutShade->clear();
+        glass::clear(m_tutShade);
         CCRect lit = padRect(m_tutSpot, 7.f);
         float x0 = std::clamp(lit.getMinX(), 0.f, DECK_WIDTH);
         float x1 = std::clamp(lit.getMaxX(), 0.f, DECK_WIDTH);
@@ -6189,7 +7024,7 @@ finally {
 
         if (m_tutProgress) {
             m_tutProgShown = ease(m_tutProgShown, static_cast<float>(std::max(m_tutorialStep, 0)), 9.f);
-            m_tutProgress->clear();
+            glass::clear(m_tutProgress);
             float x = 26.f;
             float y = m_tutCardH - 22.f;
             for (int index = 0; index < m_tutTotal; ++index) {
@@ -6206,24 +7041,72 @@ finally {
         }
     }
 
+    int AfterflowOverlay::tabSlotOfId(int id) const {
+        for (int slot = 0; slot < TAB_COUNT; ++slot) {
+            if (m_tabOrder[slot] == id) {
+                return slot;
+            }
+        }
+        return 0;
+    }
+
+    int AfterflowOverlay::tabSlotAtX(float x) const {
+        float const rel = (x - CONTENT_X) / TAB_SLOT_WIDTH;
+        return std::clamp(static_cast<int>(std::floor(rel)), 0, TAB_COUNT - 1);
+    }
+
+    void AfterflowOverlay::layoutTabLabels() {
+        int const activeSlot = tabSlotOfId(m_activeTab);
+        for (int slot = 0; slot < TAB_COUNT; ++slot) {
+            auto* label = m_tabLabels[slot];
+            if (!label) {
+                continue;
+            }
+            char const* name = tabName(m_tabOrder[slot]);
+            char const* shown = label->getString();
+            if (!shown || std::string(shown) != name) {
+                label->setString(name);
+            }
+            bool const isActive = slot == activeSlot;
+            label->stopAllActions();
+            label->setPosition(CCPoint(tabSlotRect(slot).getMidX(), TAB_LABEL_Y));
+            label->setColor(isActive ? accentColor() : faintTextColor());
+            label->setOpacity(isActive ? 255 : 185);
+            label->setScale(1.f);
+        }
+    }
+
     void AfterflowOverlay::drawTabIndicator() {
         if (!m_tabBar) {
             return;
         }
-        m_tabBar->clear();
-        auto slot = tabSlotRect(m_activeTab);
-        float baseWidth = slot.size.width - 36.f;
+        glass::clear(m_tabBar);
+        float baseWidth = TAB_IND_WIDTH;
+        auto drawPill = [this](float left, float width) {
+            // frosted glass chip behind the active tab: soft accent fill plus a lit rim
+            drawCurvedRect(
+                m_tabBar,
+                CCRect(left, TAB_LABEL_Y - 16.f, width, 32.f),
+                10.f,
+                color4(accentColor(), 38),
+                color4(accentColor(), 112),
+                1.2f
+            );
+        };
+        if (m_tabDragActive) {
+            // ride the finger, but keep the pill inside the strip
+            float left = std::clamp(
+                m_tabDragX - baseWidth * 0.5f,
+                CONTENT_X + 14.f,
+                CONTENT_X + CONTENT_WIDTH - 14.f - baseWidth
+            );
+            drawPill(left, baseWidth);
+            return;
+        }
         float travel = m_tabIndTarget - m_tabIndX;
         float stretch = std::min(std::abs(travel) * 0.2f, 28.f);
         float x = travel >= 0.f ? m_tabIndX : m_tabIndX - stretch;
-        drawCurvedRect(
-            m_tabBar,
-            CCRect(x, TAB_LABEL_Y - 17.f, baseWidth + stretch, 34.f),
-            8.f,
-            color4(accentColor(), 26),
-            color4(accentColor(), 74),
-            1.f
-        );
+        drawPill(x, baseWidth + stretch);
     }
 
     void AfterflowOverlay::animTick(float dt) {
@@ -6231,6 +7114,26 @@ finally {
             return;
         }
         dt = std::min(dt, 0.05f);
+
+        if (getUIGlass()) {
+            glass::step(std::min(dt, 1.f / 60.f));
+            if (!isMobileHost() && m_deck) {
+                glass::steerLight(
+                    geode::cocos::getMousePos(),
+                    m_deck->convertToWorldSpace(CCPoint(DECK_WIDTH * 0.5f, DECK_HEIGHT * 0.5f)),
+                    dt
+                );
+            }
+            // the game does not change behind the panel in a level, so the frosted backdrop only refreshes in menus
+            if (auto* manager = GameManager::get(); manager && !manager->m_playLayer) {
+                glass::g_liveTimer += dt;
+                float const backdropInterval = isMobileHost() ? (1.f / 8.f) : (1.f / 15.f);
+                if (glass::g_liveTimer >= backdropInterval) {
+                    glass::g_liveTimer = 0.f;
+                    glass::captureBackdrop(this);
+                }
+            }
+        }
 
         if (m_tabIndX >= 0.f && std::abs(m_tabIndTarget - m_tabIndX) > 0.05f) {
             m_tabIndX += (m_tabIndTarget - m_tabIndX) * (1.f - std::exp(-16.f * dt));
@@ -6365,7 +7268,7 @@ finally {
                     return HitTarget::Theme;
                 }
             }
-            for (int cell = 1; cell < SETTINGS_CELL_COUNT; ++cell) {
+            for (int cell = 1; cell < SETTINGS_STEP_CELL_COUNT; ++cell) {
                 for (int which = 0; which < 2; ++which) {
                     if (settingsStepRect(cell, which == 1).containsPoint(point)) {
                         if (stageSlot) { *stageSlot = (cell - 1) * 2 + which; }
@@ -6480,6 +7383,7 @@ finally {
     }
 
     void AfterflowOverlay::restorePressed() {
+        glass::release();
         if (m_pressedNode) {
             m_pressedNode->stopAllActions();
             m_pressedNode->runAction(CCEaseBackOut::create(CCScaleTo::create(0.12f, 1.f)));
@@ -6490,7 +7394,7 @@ finally {
     void AfterflowOverlay::performTarget(HitTarget target) {
         if (target == HitTarget::Tab) {
             if (m_pressedStageSlot >= 0 && m_pressedStageSlot < TAB_COUNT) {
-                m_activeTab = m_pressedStageSlot;
+                m_activeTab = m_tabOrder[m_pressedStageSlot];
                 applyTab();
                 refresh();
             }
@@ -6578,8 +7482,18 @@ finally {
         }
 
         if (target == HitTarget::SettingsRow) {
-            if (m_pressedStageSlot == 0) {
+            int const cell = m_pressedStageSlot;
+            if (cell == 0) {
                 Mod::get()->setSettingValue<bool>("ui-glow", !getUIGlow());
+                rebuildDeck();
+            }
+            else if (cell == 3) {
+                bool const glassOn = !getUIGlass();
+                Mod::get()->setSettingValue<bool>("ui-glass", glassOn);
+                // the backdrop must exist before any glass surface first draws through it
+                if (glassOn) {
+                    glass::captureBackdrop(this);
+                }
                 rebuildDeck();
             }
             return;
@@ -7203,6 +8117,27 @@ finally {
         ghostPlayer->m_touchedRing = realPlayer->m_touchedRing;
         ghostPlayer->m_touchedPad = realPlayer->m_touchedPad;
         ghostPlayer->m_touchedGravityPortal = realPlayer->m_touchedGravityPortal;
+
+        // Ring bookkeeping decides whether an orb can fire at all, so the ghost has to start from exactly
+        // the same ring state as the real player:
+        //  - m_usedRings holds the orbs that already fired, and PlayerObject::ringJump refuses to fire an
+        //    orb whose id is in that set. Wiping it let the ghost jump orbs the real player already used.
+        //  - m_touchingRings holds the orbs the player currently overlaps. PlayerObject::pushButton walks
+        //    that list and re-jumps every ring in it, which is the click-orb boost. Without the real list
+        //    the ghost never got that boost and had to fake a click instead.
+        //  - m_touchedRings, m_hasEverHitRing, m_hasEverJumped and m_touchedCustomRing gate the same
+        //    behaviour inside the game, so they are copied as well.
+        ghostPlayer->m_usedRings = realPlayer->m_usedRings;
+        ghostPlayer->m_touchedRings = realPlayer->m_touchedRings;
+        ghostPlayer->m_hasEverHitRing = realPlayer->m_hasEverHitRing;
+        ghostPlayer->m_hasEverJumped = realPlayer->m_hasEverJumped;
+        ghostPlayer->m_touchedCustomRing = realPlayer->m_touchedCustomRing;
+        if (ghostPlayer->m_touchingRings && realPlayer->m_touchingRings) {
+            ghostPlayer->m_touchingRings->removeAllObjects();
+            for (auto* ring : CCArrayExt<RingObject*>(realPlayer->m_touchingRings)) {
+                ghostPlayer->m_touchingRings->addObject(ring);
+            }
+        }
         if (!state.fullSimulationState) {
             return;
         }
@@ -7350,12 +8285,13 @@ finally {
             return;
         }
         state.simulationUsedObjects.insert(gameObject);
-        ObjSnapshot snapshot { gameObject, gameObject->m_isActivated, nullptr, false, false, false };
+        ObjSnapshot snapshot { gameObject, gameObject->m_isActivated, nullptr, false, false, false, false };
         if (auto* effectObject = typeinfo_cast<EffectGameObject*>(gameObject)) {
             snapshot.effectObject = effectObject;
             snapshot.isActivatedByEffect = effectObject->m_activated;
             snapshot.byPlayer1 = effectObject->m_activatedByPlayer1;
             snapshot.byPlayer2 = effectObject->m_activatedByPlayer2;
+            snapshot.animationTriggered = effectObject->m_animationTriggered;
         }
         state.objectSnapshots.push_back(snapshot);
     }
@@ -7367,6 +8303,7 @@ finally {
                 snapshot.effectObject->m_activated = snapshot.isActivatedByEffect;
                 snapshot.effectObject->m_activatedByPlayer1 = snapshot.byPlayer1;
                 snapshot.effectObject->m_activatedByPlayer2 = snapshot.byPlayer2;
+                snapshot.effectObject->m_animationTriggered = snapshot.animationTriggered;
             }
         }
         state.objectSnapshots.clear();
@@ -7444,7 +8381,6 @@ finally {
         state.orbCloseDistanceSquared = 0.f;
         state.pressOrbRingObject = nullptr;
         state.inputTickIndex = delayTicks;
-        state.isInputDown = isDown;
 
         bool isSecondPlayer = isDual && state.ghostPlayer2 && player2;
         state.hasRealRectangle = state.ignoreTouchingObjects;
@@ -7490,20 +8426,6 @@ finally {
         for (; currentTick < totalTicks; ++currentTick) {
             state.simulationTick = currentTick;
 
-            if (state.autoReleaseTick1 >= 0 && currentTick >= state.autoReleaseTick1) {
-                if (!state.isHeld1 && state.ghostPlayer1->m_touchingRings->count() > 0) {
-                    state.ghostPlayer1->pushButton(PlayerButton::Jump);
-                    state.isAuto1 = true;
-                }
-                state.autoReleaseTick1 = -2;
-            }
-            if (isSecondPlayer && state.autoReleaseTick2 >= 0 && currentTick >= state.autoReleaseTick2) {
-                if (!state.isHeld2 && state.ghostPlayer2->m_touchingRings->count() > 0) {
-                    state.ghostPlayer2->pushButton(PlayerButton::Jump);
-                    state.isAuto2 = true;
-                }
-                state.autoReleaseTick2 = -2;
-            }
             if (currentTick == delayTicks && !state.skipPressHandling) {
                 pressGhost(state.ghostPlayer1, isDown);
                 if (isSecondPlayer) {
@@ -7621,36 +8543,11 @@ finally {
 
     int simulateOrbs(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int delayTicks, bool isDown, int horizonTicks, int releaseAfterTicks,
         int stopAtTick, SimEnd* simulationEnd) {
-        state.orbClickEnabled = state.assumeOrbHits;
-        state.hasTouchedOrb = false;
-        int isFirst = simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, stopAtTick, simulationEnd);
-        if (!state.tryBothOrbCandidates || !state.smartEnabled || !state.hasTouchedOrb || isFirst >= stopAtTick) {
-            return isFirst;
-        }
-        SimEnd firstSimulationEnd = *simulationEnd;
-        state.orbClickEnabled = !state.assumeOrbHits;
-        int isSecondPlayer = simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, stopAtTick, simulationEnd);
-        state.orbClickEnabled = state.assumeOrbHits;
-        if (firstSimulationEnd != SimEnd::StopSearch) {
-            *simulationEnd = SimEnd::Ok;
-        }
-        int bestResult = std::max(isFirst, isSecondPlayer);
-
-        if (state.orbTimingEnabled && bestResult < stopAtTick) {
-            for (int lateTick : { 3, 6 }) {
-                state.orbClickEnabled = true;
-                state.orbClickDelayTicks = st(lateTick);
-                SimEnd lateSimulationEnd;
-                int candidateResult = simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, stopAtTick, &lateSimulationEnd);
-                state.orbClickDelayTicks = 0;
-                state.orbClickEnabled = state.assumeOrbHits;
-                bestResult = std::max(bestResult, candidateResult);
-                if (bestResult >= stopAtTick) {
-                    break;
-                }
-            }
-        }
-        return bestResult;
+        // Orbs run on exactly the same input schedule as every other object: the game decides whether an orb
+        // fires (the ring bookkeeping is copied from the real player), and a click only happens where the
+        // schedule puts it. There is no separate "click the orb" candidate any more, so one simulation is
+        // both the honest one and the only one.
+        return simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, stopAtTick, simulationEnd);
     }
 
     double clickMs() {
@@ -8140,47 +9037,6 @@ finally {
         state.queuedInputs.push_back({ tickCount, isDown });
     }
 
-    int findOrbBufferDelay(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int windowTicks, int* landingTick) {
-        if (windowTicks <= 0 || !player1 || !state.ghostPlayer1 || !landingTick) {
-            return 0;
-        }
-        using clock = std::chrono::steady_clock;
-        auto startTime = clock::now();
-        auto hasExceededBudget = [&] {
-            return std::chrono::duration<double, std::milli>(clock::now() - startTime).count() > state.budgetMilliseconds;
-        };
-        SimEnd simulationEnd;
-        bool const savedOrbClick = state.orbClickEnabled;
-        state.orbClickEnabled = false;
-        struct OrbClickRestore {
-            bool value;
-            ~OrbClickRestore() {
-                state.orbClickEnabled = value;
-            }
-        } orbClickRestore{ savedOrbClick };
-
-        int const nowResult = simulate(gameLayer, player1, player2, isDual, 0, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
-        if (nowResult < horizonTicks || state.pressOrbRingObject) {
-            return 0;
-        }
-        for (int delayTicks = 1; delayTicks <= windowTicks; ++delayTicks) {
-            if (hasExceededBudget()) {
-                break;
-            }
-            int const bufferResult = simulate(gameLayer, player1, player2, isDual, delayTicks, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
-            if (simulationEnd == SimEnd::StopSearch) {
-                break;
-            }
-            if (!state.pressOrbRingObject || bufferResult < horizonTicks) {
-                continue;
-            }
-            *landingTick = bufferResult;
-            state.intendedOrbObject = state.pressOrbRingObject;
-            return delayTicks;
-        }
-        return 0;
-    }
-
     bool intercept(GJBaseGameLayer* baseGameLayer, bool isDown, bool isFirstPlayer) {
         if (inEditor()) {
             state.hasAppliedInput = isDown;
@@ -8243,6 +9099,7 @@ finally {
         if (isDual && player2 && player2->m_touchingRings && player2->m_touchingRings->count() > 0) {
             isOrbUnderClick = true;
         }
+
         if (isDown && isOrbUnderClick && state.queuedInputs.empty()) {
             state.ticksSinceInput = 0;
             state.hasAppliedInput = isDown;
@@ -8343,18 +9200,6 @@ finally {
                 say("orb {} +{}t ({:g}f) -> {}t", state.wasOrbTiming ? "timing" : "press", candidateDelay, candidateDelay * TICK_DURATION, orbLandingTick);
                 state.inputShiftTicks = candidateDelay;
                 queueInput(candidateDelay - earlyTicks, isDown);
-                return true;
-            }
-        }
-
-        if (isDown && !hasWave && !hasShip && !isGrounded && !isOrbUnderClick && state.orbBufferEnabled && state.smartEnabled) {
-            int const orbBufferWindowTicks = st(std::clamp(state.orbBufferTicks, 1, 60));
-            int orbBufferLandingTick = 0;
-            int const orbBufferDelay = findOrbBufferDelay(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, orbBufferWindowTicks, &orbBufferLandingTick);
-            if (orbBufferDelay > 0) {
-                say("orb buffer +{}t ({:g}f) -> {}t", orbBufferDelay, orbBufferDelay * TICK_DURATION, orbBufferLandingTick);
-                state.inputShiftTicks = orbBufferDelay;
-                queueInput(orbBufferDelay - earlyTicks, isDown);
                 return true;
             }
         }
@@ -8631,10 +9476,21 @@ $on_mod(Loaded) {
             overlay->rebuildDeck();
         }
     });
+    static auto glassListener = listenForSettingChanges<bool>("ui-glass", [](bool glassOn) {
+        // the panel has to be hidden while the backdrop is grabbed, or the glass would mirror itself
+        auto* overlay = activeAfterflowOverlay();
+        if (overlay) {
+            overlay->rebuildDeck();
+        }
+        if (glassOn) {
+            glass::captureBackdrop(overlay);
+        }
+    });
     (void)primaryColorListener;
     (void)secondaryColorListener;
     (void)panelScaleListener;
     (void)fontScaleListener;
+    (void)glassListener;
     say("starting mode: {}", stageBanner());
     say("{} cycles anywhere: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", stageKey());
     if (isMobileHost()) {
@@ -8813,7 +9669,8 @@ namespace {
             copy->setScale(copy->getScale() * grow);
             copy->setAnchorPoint(CCPoint(0.5f, 0.5f));
             copy->setPosition(CCPoint(size * 0.5f, size * 0.5f));
-            copy->setColor(accentColor());
+            // the logo shader already paints the mark with the accent color, so the
+            // halo copies only need the add blend and their opacity
             copy->setOpacity(static_cast<GLubyte>(14 + (5 - ring) * 14));
             copy->setBlendFunc({ GL_SRC_ALPHA, GL_ONE });
             face->addChild(copy, 0);
@@ -9293,9 +10150,10 @@ class $modify(BufPlayerObject, PlayerObject) {
             if (!state.smartEnabled || !isGhost(this)) {
                 return;
             }
-            if (state.usedOrbs.contains(ringObject)) {
-                return;
-            }
+            // The game already refuses to fire an orb twice through the player's own used-ring set, and it
+            // deliberately clears that set on a press so the click-orb boost can happen. The mod used to
+            // block the second jump itself, which threw that boost away, so the base call is always made and
+            // the real bookkeeping decides the outcome.
             snapshotObject(ringObject);
 
             double verticalVelocity = m_yVelocity;
@@ -9308,7 +10166,9 @@ class $modify(BufPlayerObject, PlayerObject) {
                     state.orbUseTick = state.simulationTick;
                 }
 
-                if (state.isInputDown && state.simulationTick >= state.inputTickIndex && !state.pressOrbRingObject) {
+                bool const isFirstPlayer = this == state.ghostPlayer1;
+                bool const isHeld = isFirstPlayer ? state.isHeld1 : state.isHeld2;
+                if (isHeld && state.simulationTick >= state.inputTickIndex && !state.pressOrbRingObject) {
                     state.pressOrbRingObject = ringObject;
                 }
             }
@@ -9323,7 +10183,9 @@ class $modify(BufPlayerObject, PlayerObject) {
             if (state.orbUseTick < 0) {
                 state.orbUseTick = state.simulationTick;
             }
-            if (state.isInputDown && state.simulationTick >= state.inputTickIndex && !state.pressOrbRingObject) {
+            bool const isFirstPlayer = this == state.ghostPlayer1;
+            bool const isHeld = isFirstPlayer ? state.isHeld1 : state.isHeld2;
+            if (isHeld && state.simulationTick >= state.inputTickIndex && !state.pressOrbRingObject) {
                 state.pressOrbRingObject = dashRing;
             }
         }
@@ -9466,6 +10328,14 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                 state.orbCloseDistanceSquared = state.orbTouchDistanceSquared;
             }
 
+            // Record every orb that is reached while the simulated button is genuinely held, including gravity
+            // orbs whose effect is not implemented through PlayerObject::ringJump.
+            bool const isFirstPlayer = playerObject == state.ghostPlayer1;
+            bool const isHeld = isFirstPlayer ? state.isHeld1 : state.isHeld2;
+            if (isHeld && state.simulationTick >= state.inputTickIndex && !state.pressOrbRingObject) {
+                state.pressOrbRingObject = ringObject;
+            }
+
             if (state.isProbing) {
                 bool isKnown = false;
                 for (auto const& existingProbe : state.probeOrbCandidates) {
@@ -9487,26 +10357,10 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                 }
             }
         }
+        // The base call is what makes an orb fire for the ghost, exactly like it does for the real player.
+        // No click is injected here: a press only happens where the simulated input schedule says so, and
+        // the click-orb boost comes from the game's own pushButton handling of the touching rings.
         GJBaseGameLayer::playerTouchedRing(playerObject, ringObject);
-
-        if (state.isSimulating && state.orbClickEnabled) {
-            if (isDashRing(ringObject)) {
-                return;
-            }
-            bool isFirst = playerObject == state.ghostPlayer1;
-            bool& isHeld = isFirst ? state.isHeld1 : state.isHeld2;
-            bool& isAutoClick = isFirst ? state.isAuto1 : state.isAuto2;
-            int& autoReleaseTick = isFirst ? state.autoReleaseTick1 : state.autoReleaseTick2;
-            if (state.orbClickDelayTicks > 0) {
-                if (!isHeld && autoReleaseTick == -1) {
-                    autoReleaseTick = state.simulationTick + state.orbClickDelayTicks;
-                }
-            }
-            else if (!isHeld && !isAutoClick) {
-                playerObject->pushButton(PlayerButton::Jump);
-                isAutoClick = true;
-            }
-        }
     }
 
     void flipGravity(PlayerObject* playerObject, bool shouldFlip, bool suppressEffects) {

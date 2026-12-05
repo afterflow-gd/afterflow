@@ -11,6 +11,10 @@ permissions:
   contents: read
 
 jobs:
+  # ------------------------------------------------------------------ 2.2091
+  # The current target: Geode 6.0.0 / GD 2.2091. Every platform is built from
+  # the same checkout and the platform packages are merged into one package by
+  # the `package` job below.
   build:
     strategy:
       fail-fast: false
@@ -18,12 +22,15 @@ jobs:
         config:
           - name: Windows
             os: windows-latest
+            id: win
           # Intel runners avoid the long macOS arm64 queue. Both the
           # universal macOS build and the iOS build work on Intel hosts.
           - name: macOS
             os: macos-26-intel
+            id: mac
           - name: iOS
             os: macos-26-intel
+            id: ios
             target: iOS
             # pinned, but it has to be a commit whose bindings tree contains
             # bindings/2.2091: the ios job builds codegen locally and it has
@@ -32,9 +39,11 @@ jobs:
             configure-args: -DSKIP_BUILDING_CODEGEN=OFF
           - name: Android32
             os: ubuntu-latest
+            id: android32
             target: Android32
           - name: Android64
             os: ubuntu-latest
+            id: android64
             target: Android64
 
     name: ${{ matrix.config.name }}
@@ -54,7 +63,7 @@ jobs:
           configure-args: ${{ matrix.config.configure-args }}
 
   package:
-    name: Package builds
+    name: Package builds (GD 2.2091)
     runs-on: ubuntu-latest
     needs: ['build']
     if: ${{ !cancelled() }}
@@ -81,3 +90,139 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
+
+  # ------------------------------------------------------------------ 2.2081
+  # The previous game version. GD 2.2081 runs the Geode 5.x line, which is a
+  # different SDK (and a different settings/keybind API) from the 6.x SDK that
+  # 2.2091 uses, so this cannot be another entry of the matrix above: it needs
+  # its own SDK pin and its own mod.json retarget.
+  #
+  # It builds the same five platforms as the 2.2091 matrix, but its packages
+  # are uploaded under their own artifact names (geode-22081-*) so the 2.2091
+  # combiner never sees them, and the `package-22081` job below merges them
+  # into a second, separate package.
+  #
+  # continue-on-error is deliberate. The mod is written against the Geode 6
+  # settings API (std::vector<Keybind> keybinds, bool CCScrollDelegate::scrollWheel,
+  # CCTextInput::unfocus), none of which exist in 5.x, so this job fails until
+  # the source is ported. It still runs on every push so the remaining work is
+  # always visible, and it can never block the 2.2091 package above.
+  # Set the repository variable SKIP_GD_22081 to true to silence it.
+  build-22081:
+    name: ${{ matrix.config.name }} (GD 2.2081)
+    runs-on: ${{ matrix.config.os }}
+    continue-on-error: true
+    if: ${{ vars.SKIP_GD_22081 != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: Windows
+            os: windows-latest
+            id: win
+          - name: macOS
+            os: macos-26-intel
+            id: mac
+          - name: iOS
+            os: macos-26-intel
+            id: ios
+            target: iOS
+            # the ios build compiles codegen locally, so it needs the bindings
+            # tree of the gd version it targets
+            configure-args: -DSKIP_BUILDING_CODEGEN=OFF
+          - name: Android32
+            os: ubuntu-latest
+            id: android32
+            target: Android32
+          - name: Android64
+            os: ubuntu-latest
+            id: android64
+            target: Android64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Geode refuses to configure when mod.json disagrees with the installed
+      # SDK, so the two version fields are rewritten in the checkout.
+      - name: Retarget mod.json at GD 2.2081 / Geode 5.11.2
+        shell: bash
+        run: python tools/retarget-gd-version.py 2.2081 5.11.2
+
+      - name: Build the mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: 5.11.2
+          cli: latest
+          # combine: false keeps the build action from uploading a
+          # "geode-build-<platform>" artifact: those names belong to the 2.2091
+          # matrix, and the 2.2091 combiner merges exactly those. This job
+          # uploads its own packages under the geode-22081-* names instead.
+          combine: false
+          target: ${{ matrix.config.target }}
+          configure-args: ${{ matrix.config.configure-args }}
+
+      - name: Upload the GD 2.2081 build
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: geode-22081-${{ matrix.config.id }}
+          path: ${{ steps.build.outputs.build-output }}/*.geode
+          if-no-files-found: error
+
+  package-22081:
+    name: Package builds (GD 2.2081)
+    runs-on: ubuntu-latest
+    needs: ['build-22081']
+    if: ${{ !cancelled() }}
+    # the 2.2081 build does not compile yet (Geode 6 only APIs), so this job
+    # must not turn a red 2.2091 workflow green or red either
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: geode-sdk/cli/.github/actions/setup@main
+        with:
+          version: latest
+
+      # only the 2.2081 packages, the 2.2091 ones are named geode-build-*
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: geode-22081-*
+          path: artifacts
+
+      # same merge the geode combine action does, without the --zstd flag:
+      # zstd is what breaks the mod on ios
+      - name: Merge the platform packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for mod in $(find ./artifacts -name '*.geode' -type f -printf "%f\n" | sort -u); do
+            args=""
+            for platform in win mac android32 android64 ios; do
+              if [ -f "./artifacts/geode-22081-$platform/$mod" ]; then
+                args="$args ./artifacts/geode-22081-$platform/$mod"
+              fi
+            done
+            if [ -z "$args" ]; then
+              echo "no 2.2081 package found for $mod" >&2
+              exit 1
+            fi
+            echo "Merging $mod:$args"
+            geode package merge $args
+            first=$(echo $args | awk '{print $1}')
+            cp "$first" out/
+          done
+
+      - name: Verify the package is readable on ios
+        run: python3 tools/check-geode-compression.py out
+
+      - name: Verify the package contains every platform binary
+        run: python3 tools/check-geode-platforms.py out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Afterflow-GD-2.2081
+          path: out

@@ -1,3 +1,14 @@
+# v2.29
+- **orb buffering and the orb tab are gone.** the `modes | orbs` sub-tab and the whole orb buffering feature were removed: there is no longer an `orb buffer` setting, no per-orb tick window and no buffered click that waits for an orb to activate. the ghost still runs the real orb physics, so the orb alignment (the click that lands exactly on an orb) keeps working.
+- **orb fidelity.** the ghost now walks orbs with the same rules the game uses for the player. the ring bookkeeping that decides whether an orb may fire is copied from the real player into the ghost before every simulation, so the ghost no longer re-jumps orbs the player already used and it keeps the click-orb boost a real press produces on an orb it is still touching. the mod used to block that second jump itself and to fake a click on every orb it touched, which is why orb runs only looked roughly right while normal ground and slope movement was exact.
+- **one input source.** the orb path now uses the same simulated input schedule as every other path. the extra "click the orb" candidate, the delayed click variants and the auto-click are gone, so a click only ever happens where the schedule puts it.
+- **glass ui.** the panel can render as frosted liquid glass now: a superellipse lens with exponential refraction, a 13 tap separable blur of the scene behind the panel, edge glow, a hover lift and a press squash. it is a port of the liquid glass renderer from the community fork (pr #35), and it is gpu only - the backdrop is captured into a render texture, nothing is written to disk or sent anywhere. when the shaders cannot be built on a machine the panel falls back to a flat polygon approximation of the same look instead of drawing nothing.
+- **style switch.** new `ui-glass` setting (default off, so nothing changes for anyone who does not ask for it) and a fourth cell in the settings tab, `style  glass` / `style  classic`. tapping it flips the whole panel live and re-captures the backdrop; the glow, masks, shadows and every other surface follow it.
+- **draggable highlight.** grab the accent pill in the panel header and pull it left or right: it rides your finger and the page switches the moment it crosses a tab, so you can scrub through log, stage, modes and settings in one gesture. the bar itself never reorders — it always reads `log, stage, modes, settings`.
+- **the logo takes the theme.** the app icon in the panel header, the floating launcher and the pause button are recolored by a small shader from the active accent color, so they follow a theme switch or a custom accent color live instead of shipping one recolored png per theme. the art keeps its own shading (the tile, the frame, the cross and the cursor all scale with the theme), and if the shader cannot be built on a machine the logo keeps its stock colors.
+- **mobile.** the panel uses more of the screen (97% of the safe area instead of 86%) and can grow past the desktop size cap, and the whole ui font is 9% larger on android and ios on top of the font scale setting.
+- bumped version to `2.29.0` (mod.json, version.txt, CMakeLists.txt).
+
 # v2.2.81
 - **scroll fix.** the panel used to take the mouse wheel even when it was closed, which is why scrolling stopped working once afterflow was installed. the overlay is only the mouse delegate while the panel is actually open now, so the level list, the editor and the rest of the game scroll normally again.
 - the log scrolls on every tab, and the wheel works from anywhere over the panel instead of only over the log rows.
@@ -51,7 +62,7 @@
 - [fix] `CMakeLists.txt` version was stuck at `2.3.0` while `mod.json` and `version.txt` said `2.4.0`.
 - [build] a post-build step now clears geode's extracted-mod cache so a rebuild can never silently load a stale dll again. disable with `-DAFTERFLOW_PURGE_UNZIPPED=OFF`.
 
-# v2.3.0
+# v2.29
 
 - redesigned the in-game panel: compact header, stage pills, all-mode/wave stat readouts, striped live log, translucent cards and softer pill buttons.
 - new **ui customization** settings: primary color, secondary color, panel scale and font scale. changes apply live while the panel is open.
