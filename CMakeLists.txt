@@ -42,6 +42,18 @@ setup_geode_mod(${PROJECT_NAME})
 if (GEODE_VERSION VERSION_LESS 6.0.0)
     message(STATUS "Afterflow: building against the legacy Geode ${GEODE_VERSION} api")
     target_compile_definitions(${PROJECT_NAME} PRIVATE AFTERFLOW_LEGACY_GEODE=1)
+
+    # The 2.2081 bindings write the fmod wrappers into the generated source for ios, but nothing
+    # in that file pulls in the fmod header, so the translation unit does not compile there. The
+    # header is force included for the bindings instead.
+    if (TARGET GeodeBindings)
+        if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(GeodeBindings PRIVATE
+                "SHELL:-Xclang -include -Xclang fmod.hpp")
+        else()
+            target_compile_options(GeodeBindings PRIVATE "/FI\"fmod.hpp\"")
+        endif()
+    endif()
 endif()
 
 if ("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS" OR IOS)
