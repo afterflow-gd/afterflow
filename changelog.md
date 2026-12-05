@@ -7,6 +7,7 @@
 - **draggable highlight.** grab the accent pill in the panel header and pull it left or right: it rides your finger and the page switches the moment it crosses a tab, so you can scrub through log, stage, modes and settings in one gesture. the bar itself never reorders — it always reads `log, stage, modes, settings`.
 - **the logo takes the theme.** the app icon in the panel header, the floating launcher and the pause button are recolored by a small shader from the active accent color, so they follow a theme switch or a custom accent color live instead of shipping one recolored png per theme. the art keeps its own shading (the tile, the frame, the cross and the cursor all scale with the theme), and if the shader cannot be built on a machine the logo keeps its stock colors.
 - **mobile.** the panel uses more of the screen (97% of the safe area instead of 86%) and can grow past the desktop size cap, and the whole ui font is 9% larger on android and ios on top of the font scale setting.
+- **gd 2.2081 support.** the same tree builds against the geode 5.x line now, so 2.2081 gets its own package with every platform. the source picks the matching api through a build time flag: the scroll hook, the tick inputs, the update timeout and the play layer init all use the 2.2081 signatures there. the only thing the 2.2081 build does not have is the used-ring bookkeeping the 2.2091 bindings expose, so the orb fidelity fix stays a 2.2091 thing.
 - bumped version to `2.29.0` (mod.json, version.txt, CMakeLists.txt).
 
 # v2.2.81

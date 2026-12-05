@@ -102,16 +102,13 @@ jobs:
   # combiner never sees them, and the `package-22081` job below merges them
   # into a second, separate package.
   #
-  # continue-on-error is deliberate. The mod is written against the Geode 6
-  # settings API (std::vector<Keybind> keybinds, bool CCScrollDelegate::scrollWheel,
-  # CCTextInput::unfocus), none of which exist in 5.x, so this job fails until
-  # the source is ported. It still runs on every push so the remaining work is
-  # always visible, and it can never block the 2.2091 package above.
+  # The source builds against both sdk lines: a build time flag (AFTERFLOW_LEGACY_GEODE)
+  # switches the handful of calls that changed between geode 5 and 6 (the scroll hook, the
+  # tick inputs, the update timeout, the play layer init and the child lookup).
   # Set the repository variable SKIP_GD_22081 to true to silence it.
   build-22081:
     name: ${{ matrix.config.name }} (GD 2.2081)
     runs-on: ${{ matrix.config.os }}
-    continue-on-error: true
     if: ${{ vars.SKIP_GD_22081 != 'true' }}
     strategy:
       fail-fast: false
@@ -175,9 +172,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: ['build-22081']
     if: ${{ !cancelled() }}
-    # the 2.2081 build does not compile yet (Geode 6 only APIs), so this job
-    # must not turn a red 2.2091 workflow green or red either
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4

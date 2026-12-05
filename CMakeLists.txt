@@ -36,6 +36,14 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 # Set up dependencies, resources, and link Geode.
 setup_geode_mod(${PROJECT_NAME})
 
+# The gd 2.2081 target runs on geode 5.x, which has a different text input, scroll, web request and
+# play layer api. The source picks the matching calls through this define, so the same tree builds
+# against both sdk lines.
+if (GEODE_VERSION VERSION_LESS 6.0.0)
+    message(STATUS "Afterflow: building against the legacy Geode ${GEODE_VERSION} api")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE AFTERFLOW_LEGACY_GEODE=1)
+endif()
+
 if ("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS" OR IOS)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND codesign --force --sign - "$<TARGET_FILE:${PROJECT_NAME}>"
