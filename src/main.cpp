@@ -1608,8 +1608,15 @@ finally {
         "https://raw.githubusercontent.com/afterflow-gd/afterflow/refs/heads/main/version.txt";
     constexpr char const* RELEASE_URL_PREFIX =
         "https://github.com/afterflow-gd/afterflow/releases/tag/";
+    // the release carries a package per game version, so the update has to pick the one that
+    // matches the game this build was made for
+#if GEODE_COMP_GD_VERSION >= 22091
     constexpr char const* UPDATE_ASSET_URL =
         "https://github.com/afterflow-gd/afterflow/releases/latest/download/afterflow.prsevend.geode";
+#else
+    constexpr char const* UPDATE_ASSET_URL =
+        "https://github.com/afterflow-gd/afterflow/releases/latest/download/afterflow.prsevend-2.2081.geode";
+#endif
 
     std::string cleanVersion(std::string versionText) {
         auto isWhitespace = [](char character) {
