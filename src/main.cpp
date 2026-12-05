@@ -119,6 +119,16 @@ namespace {
         return objectType < 64 && ((typeMask >> objectType) & 1);
     }
 
+#ifdef AFTERFLOW_LEGACY_GEODE
+    // the 2.2081 bindings spell the game lists as gd::vector. on android that is the game's own stl
+    // and not the compiler's, so the hooks have to use exactly the type the game declares
+    using GameIntList = gd::vector<int>;
+    using GameObjectList = gd::vector<GameObject*>;
+#else
+    using GameIntList = std::vector<int>;
+    using GameObjectList = std::vector<GameObject*>;
+#endif
+
     // geode 6 added CCNode::getChildByType, geode 5 (the gd 2.2081 target) only knows the tag lookup.
     // this walks the children and returns the first one of the wanted type, which is what index 0 means
     template <class T>
@@ -10021,7 +10031,7 @@ class $modify(BufEffectGameObject, EffectGameObject) {
         (void)self.setHookPriority("EffectGameObject::triggerObject", MOD_HOOK_PRIORITY);
     }
 
-    void triggerObject(GJBaseGameLayer* gameLayer, int uniqueId, std::vector<int> const* remapKeyVector) {
+    void triggerObject(GJBaseGameLayer* gameLayer, int uniqueId, GameIntList const* remapKeyVector) {
         if (state.isSimulating) {
             return;
         }
@@ -10284,12 +10294,12 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         return GJBaseGameLayer::canBeActivatedByPlayer(playerObject, effectObject);
     }
 
-    void collisionCheckObjects(PlayerObject* playerObject, std::vector<GameObject*>* gameObjects, int gameObjectCount, float deltaTime) {
+    void collisionCheckObjects(PlayerObject* playerObject, GameObjectList* gameObjects, int gameObjectCount, float deltaTime) {
         if (!state.isSimulating) {
             GJBaseGameLayer::collisionCheckObjects(playerObject, gameObjects, gameObjectCount, deltaTime);
             return;
         }
-        static std::vector<GameObject*> relevantObjects;
+        static GameObjectList relevantObjects;
         relevantObjects.clear();
         if (static_cast<int>(relevantObjects.capacity()) < gameObjectCount) {
             relevantObjects.reserve(gameObjectCount);
@@ -10438,7 +10448,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::gameEventTriggered(gameEvent, materialId, playerId);
     }
 
-    void toggleGroupTriggered(int groupId, bool shouldActivate, std::vector<int> const& remapKeyVector, int triggerId, int controlId) {
+    void toggleGroupTriggered(int groupId, bool shouldActivate, GameIntList const& remapKeyVector, int triggerId, int controlId) {
         if (state.isSimulating) {
 
             if (!shouldActivate) {
@@ -10453,7 +10463,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::toggleGroupTriggered(groupId, shouldActivate, remapKeyVector, triggerId, controlId);
     }
 
-    void spawnGroup(int groupId, bool isOrdered, double delaySeconds, std::vector<int> const& remapKeyVector, int triggerId, int controlId) {
+    void spawnGroup(int groupId, bool isOrdered, double delaySeconds, GameIntList const& remapKeyVector, int triggerId, int controlId) {
         if (state.isSimulating) {
             return;
         }
@@ -10488,7 +10498,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::activateItemEditTrigger(itemTrigger);
     }
 
-    void activateItemCompareTrigger(ItemTriggerGameObject* itemTrigger, std::vector<int> const& remapKeyVector) {
+    void activateItemCompareTrigger(ItemTriggerGameObject* itemTrigger, GameIntList const& remapKeyVector) {
         if (state.isSimulating) {
             return;
         }
