@@ -814,9 +814,9 @@ namespace {
         return std::clamp(value, PANEL_SCALE_MIN, PANEL_SCALE_MAX);
     }
 
-    // the base label sizes are written for the default font setting, so the setting itself
-    // is boosted to keep the type the same size it always was
-    constexpr float FONT_SCALE_BOOST = 1.25f;
+    // the one multiplier behind every piece of text in the deck: each label is built at its
+    // own scale and then multiplied by this and by the font scale setting
+    constexpr float FONT_SCALE_BOOST = 1.0f;
     // phones fit the whole deck into a much smaller space, so the type gets a little size back
     constexpr float MOBILE_FONT_BOOST = 0.93f;
 
@@ -2648,11 +2648,11 @@ finally {
     // the settings page is a list of small rows and the page title above it is a display
     // font, which is about 1.6x the body font per scale unit, so the rows have to sit well
     // under the title or the page reads as one block of equally loud text
-    constexpr float SETTINGS_NAME_SCALE = 0.42f;
-    constexpr float SETTINGS_VALUE_SCALE = 0.44f;
-    constexpr float SETTINGS_STEP_SCALE = 0.42f;
-    constexpr float SETTINGS_CAPTION_SCALE = 0.3f;
-    constexpr float SETTINGS_BUTTON_SCALE = 0.44f;
+    constexpr float SETTINGS_NAME_SCALE = 0.32f;
+    constexpr float SETTINGS_VALUE_SCALE = 0.32f;
+    constexpr float SETTINGS_STEP_SCALE = 0.32f;
+    constexpr float SETTINGS_CAPTION_SCALE = 0.18f;
+    constexpr float SETTINGS_BUTTON_SCALE = 0.32f;
     constexpr int SETTINGS_CELL_COUNT = 4;
     constexpr float SETTINGS_CELL_GAP = 10.f;
     constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
