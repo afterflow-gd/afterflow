@@ -2645,6 +2645,14 @@ finally {
     constexpr float CREDITS_CARD_WIDTH = 452.f;
     constexpr float CREDITS_CARD_HEIGHT = 380.f;
     constexpr float SETTINGS_ROW_Y[2] = { 236.f, 180.f };
+    // the settings page is a list of small rows and the page title above it is a display
+    // font, which is about 1.6x the body font per scale unit, so the rows have to sit well
+    // under the title or the page reads as one block of equally loud text
+    constexpr float SETTINGS_NAME_SCALE = 0.42f;
+    constexpr float SETTINGS_VALUE_SCALE = 0.44f;
+    constexpr float SETTINGS_STEP_SCALE = 0.42f;
+    constexpr float SETTINGS_CAPTION_SCALE = 0.3f;
+    constexpr float SETTINGS_BUTTON_SCALE = 0.44f;
     constexpr int SETTINGS_CELL_COUNT = 4;
     constexpr float SETTINGS_CELL_GAP = 10.f;
     constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
@@ -5045,13 +5053,13 @@ finally {
         drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_TOP, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
         drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_BOTTOM, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
 
-        if (auto* themeLabel = makeLabel("theme", true, 0.52f, faintTextColor())) {
+        if (auto* themeLabel = makeLabel("theme", true, SETTINGS_CAPTION_SCALE, faintTextColor())) {
             themeLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
             themeLabel->setPosition(CCPoint(CONTENT_X + 20.f, THEME_LABEL_Y));
             m_deck->addChild(themeLabel, 3);
             m_themeCaptionLabel = themeLabel;
         }
-        if (auto* themeName = makeLabel("", false, 0.56f, accentColor())) {
+        if (auto* themeName = makeLabel("", false, SETTINGS_VALUE_SCALE, accentColor())) {
             themeName->setAnchorPoint(CCPoint(1.f, 0.5f));
             themeName->setPosition(CCPoint(CONTENT_RIGHT - 20.f, THEME_LABEL_Y));
             m_deck->addChild(themeName, 3);
@@ -5077,7 +5085,7 @@ finally {
         char const* settingsNames[SETTINGS_CELL_COUNT] = { "glow", "panel", "font", "style" };
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
             auto rect = settingsCellRect(cell);
-            if (auto* name = makeLabel(settingsNames[cell], false, 0.62f, softTextColor())) {
+            if (auto* name = makeLabel(settingsNames[cell], false, SETTINGS_NAME_SCALE, softTextColor())) {
                 name->setAnchorPoint(CCPoint(0.f, 0.5f));
                 name->setPosition(CCPoint(rect.getMinX() + 16.f, rect.getMidY()));
                 m_deck->addChild(name, 3);
@@ -5086,7 +5094,7 @@ finally {
             float const valueRight = (cell == 1 || cell == 2)
                 ? settingsStepRect(cell, false).getMinX() - 10.f
                 : rect.getMaxX() - 16.f;
-            if (auto* value = makeLabel("", false, 0.62f, logTextColor())) {
+            if (auto* value = makeLabel("", false, SETTINGS_VALUE_SCALE, logTextColor())) {
                 value->setAnchorPoint(CCPoint(1.f, 0.5f));
                 value->setPosition(CCPoint(valueRight, rect.getMidY()));
                 m_deck->addChild(value, 3);
@@ -5096,7 +5104,7 @@ finally {
         for (int cell = 1; cell < SETTINGS_STEP_CELL_COUNT; ++cell) {
             for (int which = 0; which < 2; ++which) {
                 auto rect = settingsStepRect(cell, which == 1);
-                if (auto* glyph = makeLabel(which == 1 ? "+" : "-", false, 0.6f, softTextColor())) {
+                if (auto* glyph = makeLabel(which == 1 ? "+" : "-", false, SETTINGS_STEP_SCALE, softTextColor())) {
                     glyph->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
                     m_deck->addChild(glyph, 3);
                     m_settingsStepLabels[(cell - 1) * 2 + which] = glyph;
@@ -5104,11 +5112,11 @@ finally {
             }
         }
 
-        m_importButton = makeDeckButton(m_deck, configButtonRect(0), "import", false, false, 0.58f);
-        m_exportButton = makeDeckButton(m_deck, configButtonRect(1), "export", false, false, 0.58f);
-        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), "tutorial", false, false, 0.58f, true);
+        m_importButton = makeDeckButton(m_deck, configButtonRect(0), "import", false, false, SETTINGS_BUTTON_SCALE);
+        m_exportButton = makeDeckButton(m_deck, configButtonRect(1), "export", false, false, SETTINGS_BUTTON_SCALE);
+        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), "tutorial", false, false, SETTINGS_BUTTON_SCALE, true);
 
-        m_configStatusLabel = makeLabel("", false, 0.54f, faintTextColor());
+        m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
         m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
         m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT - 18.f, CONFIG_BUTTON_Y));
         m_deck->addChild(m_configStatusLabel, 3);
@@ -5228,7 +5236,7 @@ finally {
             auto* back = makeDrawNode();
             drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, panelTint(6), panelTint(18), 1.f);
             button->addChild(back);
-            if (auto* label = makeLabel("credits", false, 0.5f, softTextColor())) {
+            if (auto* label = makeLabel("credits", false, SETTINGS_BUTTON_SCALE, softTextColor())) {
                 label->setPosition(CCPoint(rect.size.width * 0.5f, rect.size.height * 0.5f));
                 fitLabelToWidth(label, rect.size.width - 10.f);
                 button->addChild(label);
