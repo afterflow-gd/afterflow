@@ -129,23 +129,29 @@ namespace {
     using GameObjectList = std::vector<GameObject*>;
 #endif
 
-    // geode 6 added CCNode::getChildByType, geode 5 (the gd 2.2081 target) only knows the tag lookup.
-    // this walks the children and returns the first one of the wanted type, which is what index 0 means
+    // Finds the first child of the wanted type. This is geode's CCNode::getChildByType(0),
+    // but written out so that both SDK lines behave the same: the count and the access have
+    // to come from the same array, because cocos2d's CCArray::objectAtIndex does not bounds
+    // check at all and would happily read past the end of the array.
     template <class T>
     T* childByType(CCNode* node) {
         if (!node) {
             return nullptr;
         }
-#ifdef AFTERFLOW_LEGACY_GEODE
-        for (auto* child : node->getChildrenExt()) {
+        auto* children = node->getChildren();
+        if (!children) {
+            return nullptr;
+        }
+        for (unsigned int index = 0; index < children->count(); ++index) {
+            auto* child = static_cast<CCNode*>(children->objectAtIndex(index));
+            if (!child) {
+                continue;
+            }
             if (auto* typed = typeinfo_cast<T*>(child)) {
                 return typed;
             }
         }
         return nullptr;
-#else
-        return node->getChildByType<T>(0);
-#endif
     }
 
     float speedPortalValue(int objectId) {
@@ -542,6 +548,13 @@ namespace {
 
         std::unordered_set<GameObject*> simulationUsedObjects;
         std::vector<ObjSnapshot> objectSnapshots;
+        // The game fires a second jump for every orb the player is touching when the
+        // button is pressed. Only the press that the mod actually sends to the real game
+        // may do that: the mod's own retap exists only inside the simulation, so letting
+        // it fire an orb again would make the ghost jump where the real player does not.
+        std::unordered_set<GameObject*> boostedOrbs;
+        bool inOrbBoost = false;
+        bool orbBoostAllowed = false;
     } state;
 
     HoldStats tapHoldHistory, robotHoldHistory;
@@ -557,6 +570,10 @@ namespace {
     bool isMarginUsed = false;
     bool g_inEditor = false;
     bool g_stageKeyCapture = false;
+    // The scene of the last scene event. Walking a scene's child array is only safe while
+    // the scene is alive, and a scene event is the one moment where we know that it is.
+    CCScene* g_currentScene = nullptr;
+    bool g_currentSceneIsEditor = false;
 
     void cycleStage(int direction);
     void setStageIndex(int stageIndex);
@@ -4077,7 +4094,14 @@ finally {
     }
 
     bool editorSceneActive(CCScene* scene) {
-        return scene && findDescendant<LevelEditorLayer>(scene) != nullptr;
+        if (!scene) {
+            return false;
+        }
+        if (scene == g_currentScene) {
+            // walking a scene is only safe while it is alive, so the scene event caches it
+            return g_currentSceneIsEditor;
+        }
+        return findDescendant<LevelEditorLayer>(scene) != nullptr;
     }
 
     bool inEditor() {
@@ -7964,23 +7988,32 @@ finally {
         }
     }
 
+    // The overlay is a child of the scene it was built for. A scene can be torn down
+    // without the director updating its running scene in the same frame, so walking a
+    // scene's child array from a deferred callback can hit an array that is already
+    // gone. We therefore remember the overlay we created and the scene it belongs to
+    // instead of searching the scene for it.
+    AfterflowOverlay* g_afterflowOverlay = nullptr;
+    CCScene* g_afterflowOverlayScene = nullptr;
+
     AfterflowOverlay* activeAfterflowOverlay() {
-        auto* scene = CCScene::get();
-        if (!scene) {
+        if (!g_afterflowOverlay) {
             return nullptr;
         }
-        return childByType<AfterflowOverlay>(scene);
+        // comparing the pointers is safe even when the scene was already destroyed
+        if (g_afterflowOverlayScene != CCScene::get()) {
+            return nullptr;
+        }
+        return g_afterflowOverlay;
     }
 
     void detachAfterflowOverlay() {
-        auto* scene = CCScene::get();
-        if (!scene) {
-            return;
-        }
-        if (auto* overlay = childByType<AfterflowOverlay>(scene)) {
+        if (auto* overlay = activeAfterflowOverlay()) {
             overlay->closePanel();
             overlay->removeFromParentAndCleanup(true);
         }
+        g_afterflowOverlay = nullptr;
+        g_afterflowOverlayScene = nullptr;
     }
 
     void refreshAfterflowOverlay() {
@@ -7990,7 +8023,10 @@ finally {
     }
 
     void buildAfterflowOverlay(CCScene* scene) {
-        if (!scene || childByType<AfterflowOverlay>(scene)) {
+        if (!scene) {
+            return;
+        }
+        if (g_afterflowOverlay && g_afterflowOverlayScene == scene) {
             return;
         }
         if (editorSceneActive(scene)) {
@@ -8011,6 +8047,8 @@ finally {
         }
         overlay->setZOrder(9999);
         scene->addChild(overlay);
+        g_afterflowOverlay = overlay;
+        g_afterflowOverlayScene = scene;
         static bool announcedAttach = false;
         if (!announcedAttach) {
             announcedAttach = true;
@@ -8018,15 +8056,21 @@ finally {
         }
     }
 
-    void queueOverlayBuild(int attempts) {
-        Loader::get()->queueInMainThread([attempts] {
+    void queueOverlayBuild(CCScene* scene, int attempts) {
+        Loader::get()->queueInMainThread([scene, attempts] {
             auto* runningScene = CCScene::get();
             if (!runningScene) {
                 return;
             }
+            // The scene the event gave us is the one that is about to run. Only that one may
+            // be touched here: a scene that was replaced in the meantime can already be
+            // destroyed and its child array would be gone.
+            if (runningScene != scene && !typeinfo_cast<CCTransitionScene*>(runningScene)) {
+                return;
+            }
             if (typeinfo_cast<CCTransitionScene*>(runningScene)) {
                 if (attempts < 120) {
-                    queueOverlayBuild(attempts + 1);
+                    queueOverlayBuild(scene, attempts + 1);
                 }
                 return;
             }
@@ -8035,10 +8079,13 @@ finally {
     }
 
     void attachAfterflowOverlay(CCScene* scene) {
-        if (!scene || childByType<AfterflowOverlay>(scene)) {
+        if (!scene) {
             return;
         }
-        queueOverlayBuild(0);
+        if (g_afterflowOverlay && g_afterflowOverlayScene == scene) {
+            return;
+        }
+        queueOverlayBuild(scene, 0);
     }
 
     void ensureAfterflowOverlay() {
@@ -8066,10 +8113,10 @@ finally {
         if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) {
             return;
         }
-        auto* overlay = childByType<AfterflowOverlay>(scene);
+        auto* overlay = activeAfterflowOverlay();
         if (!overlay) {
             buildAfterflowOverlay(scene);
-            overlay = childByType<AfterflowOverlay>(scene);
+            overlay = activeAfterflowOverlay();
         }
         if (overlay) {
             overlay->togglePanel();
@@ -8138,10 +8185,16 @@ finally {
         state.isInjecting = false;
     }
 
-    void pressGhost(PlayerObject* ghostPlayer, bool isDown) {
+    void pressGhost(PlayerObject* ghostPlayer, bool isDown, bool allowsOrbBoost = false) {
         (ghostPlayer == state.ghostPlayer1 ? state.isHeld1 : state.isHeld2) = isDown;
         if (isDown) {
+            // a press makes the game fire every orb the player is touching again (the
+            // click orb boost). The flag tells the orb hooks that this firing is a boost.
+            state.inOrbBoost = true;
+            state.orbBoostAllowed = allowsOrbBoost;
             ghostPlayer->pushButton(PlayerButton::Jump);
+            state.inOrbBoost = false;
+            state.orbBoostAllowed = false;
         }
         else {
             ghostPlayer->releaseButton(PlayerButton::Jump);
@@ -8377,6 +8430,7 @@ finally {
         state.objectSnapshots.clear();
         state.simulationUsedObjects.clear();
         state.usedOrbs.clear();
+        state.boostedOrbs.clear();
         state.simulationDisabledObjects.clear();
     }
 
@@ -8495,9 +8549,9 @@ finally {
             state.simulationTick = currentTick;
 
             if (currentTick == delayTicks && !state.skipPressHandling) {
-                pressGhost(state.ghostPlayer1, isDown);
+                pressGhost(state.ghostPlayer1, isDown, true);
                 if (isSecondPlayer) {
-                    pressGhost(state.ghostPlayer2, isDown);
+                    pressGhost(state.ghostPlayer2, isDown, true);
                 }
             }
             if (state.retapTick >= 0) {
@@ -9515,6 +9569,13 @@ $on_mod(Loaded) {
     setupKeybinds();
     setupStageKeybinds();
     static auto sceneListener = SceneEvent().listen([](CCScene* scene) {
+        // A scene event is the one moment where the scene is guaranteed to be alive, so
+        // this is where the editor lookup and the overlay are set up.
+        g_currentScene = scene;
+        g_currentSceneIsEditor = scene && findDescendant<LevelEditorLayer>(scene) != nullptr;
+        // the overlay of the previous scene goes away with that scene
+        g_afterflowOverlay = nullptr;
+        g_afterflowOverlayScene = nullptr;
         attachAfterflowOverlay(scene);
     });
     (void)sceneListener;
@@ -10229,6 +10290,15 @@ class $modify(BufPlayerObject, PlayerObject) {
             // deliberately clears that set on a press so the click-orb boost can happen. The mod used to
             // block the second jump itself, which threw that boost away, so the base call is always made and
             // the real bookkeeping decides the outcome.
+            if (state.inOrbBoost) {
+                if (!state.orbBoostAllowed || state.boostedOrbs.contains(ringObject)) {
+                    // The boost may only happen for the press that the mod sends to the real
+                    // game, and only once per orb: a retap inside the simulation must not
+                    // fire an orb again.
+                    return;
+                }
+                state.boostedOrbs.insert(ringObject);
+            }
             snapshotObject(ringObject);
 
             double verticalVelocity = m_yVelocity;
@@ -10254,6 +10324,13 @@ class $modify(BufPlayerObject, PlayerObject) {
 
     void startDashing(DashRingObject* dashRing) {
         if (state.isSimulating && isGhost(this)) {
+            if (state.inOrbBoost) {
+                if (!state.orbBoostAllowed || state.boostedOrbs.contains(dashRing)) {
+                    // the dash orb may only be boosted by the press the real game sees
+                    return;
+                }
+                state.boostedOrbs.insert(dashRing);
+            }
             state.usedOrbs.insert(dashRing);
             if (state.orbUseTick < 0) {
                 state.orbUseTick = state.simulationTick;
