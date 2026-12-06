@@ -2567,6 +2567,8 @@ finally {
     constexpr float LOG_HEIGHT = CARD_HEIGHT;
     constexpr float LOG_HEADER_Y = 320.f;
     constexpr float SETTINGS_HEADER_Y = 330.f;
+    // the title of a page is a caption, not a heading: the tab bar already shows the word
+    constexpr float PAGE_TITLE_SCALE = 0.4f;
     constexpr float LOG_DIVIDER_Y = 302.f;
     constexpr float LOG_LINE_START_Y = 282.f;
     constexpr float LOG_LINE_STEP = 44.f;
@@ -4597,6 +4599,7 @@ finally {
         CCPoint m_launcherDragStart;
         CCPoint m_launcherDragOffset;
         float m_deckScale = 1.f;
+        float m_launcherScale = 1.f;
         bool m_isOpen = false;
         bool m_popupHidden = false;
         bool m_didPauseForPanel = false;
@@ -5018,11 +5021,13 @@ finally {
         m_settingsHeaderLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
         m_deck->addChild(m_settingsHeaderLabel, 3);
 
-        // every page carries the same title in the same spot, so the header of the card
-        // always reads the same way no matter which page is open
-        m_pageTitleLabel = makeLabel("log", true, 0.58f, faintTextColor());
+        // every page carries the same title in the same spot, and it is a small caption
+        // rather than a second heading: the tab bar above already shows the same word, so
+        // the title only has to name the page without competing with the highlight pill
+        m_pageTitleLabel = makeLabel("log", true, PAGE_TITLE_SCALE, faintTextColor());
         m_pageTitleLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_pageTitleLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
+        fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
         m_deck->addChild(m_pageTitleLabel, 3);
 
         m_settingsBar = makeDrawNode();
@@ -5269,13 +5274,22 @@ finally {
 
         // phones have far less usable width, so they get almost the whole safe area and a higher size cap
         bool const mobile = isMobileHost();
-        float const fitMargin = mobile ? 1.0f : 0.86f;
+        // the fit limit is the ceiling of the panel scale setting: it has to leave room for a
+        // panel that is asked to be bigger, otherwise the deck cannot grow and the whole ui
+        // (every control is a child of the deck) stops scaling with the setting
+        float const fitMargin = mobile ? 1.0f : 0.98f;
         float const comfortCap = mobile ? 1.f : 0.94f;
         float fitScale = std::min(fitMargin * safeArea.size.width / DECK_WIDTH, fitMargin * safeArea.size.height / DECK_HEIGHT);
         float comfortableScale = std::min(fitScale, comfortCap);
         m_deckScale = std::min(std::max(comfortableScale * getUIPanelScale(), 0.2f), fitScale);
         m_deck->setScale(m_deckScale);
         m_deck->setPosition(CCPoint(safeArea.getMidX(), safeArea.getMidY()));
+
+        // the floating launcher is part of the same ui, so it follows the panel scale too
+        m_launcherScale = std::clamp(getUIPanelScale(), 0.75f, 1.25f);
+        if (m_launcher) {
+            m_launcher->setScale(m_isDraggingLauncher ? m_launcherScale * 1.08f : m_launcherScale);
+        }
 
         double savedX = Mod::get()->getSavedValue<double>("ui-button-x", -1.0);
         double savedY = Mod::get()->getSavedValue<double>("ui-button-y", -1.0);
@@ -5661,9 +5675,13 @@ finally {
         }
         m_lastAppliedTab = m_activeTab;
         if (m_pageTitleLabel) {
-            // the title of the card always reads the page that is open, the same way the
-            // tab bar names it
+            // the title of the card always reads the page that is open, and it stays inside
+            // the width of the highlight pill above so the two never fight for attention
             m_pageTitleLabel->setString(tabName(m_activeTab));
+            // start from the plain size every time, so switching to a shorter page name does
+            // not leave the title at the size the previous (longer) name needed
+            m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale());
+            fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
         }
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
 
@@ -6323,7 +6341,7 @@ finally {
         if (isMobileHost()) {
             if (m_launcher) {
                 m_launcher->setVisible(showFloatingLauncher());
-                m_launcher->setScale(1.f);
+                m_launcher->setScale(m_launcherScale);
             }
         }
         else {
@@ -6532,13 +6550,14 @@ finally {
             CCPoint local = convertTouchToNodeSpace(touch);
             float deltaX = local.x - m_launcherPosition.x;
             float deltaY = local.y - m_launcherPosition.y;
-            if (deltaX * deltaX + deltaY * deltaY <= 38.f * 38.f) {
+            float const launcherReach = 38.f * m_launcherScale;
+            if (deltaX * deltaX + deltaY * deltaY <= launcherReach * launcherReach) {
                 m_isDraggingLauncher = true;
                 m_launcherMoved = false;
                 m_launcherDragStart = local;
                 m_launcherDragOffset = CCPoint(m_launcherPosition.x - local.x, m_launcherPosition.y - local.y);
                 m_launcher->stopAllActions();
-                m_launcher->setScale(1.08f);
+                m_launcher->setScale(m_launcherScale * 1.08f);
                 return true;
             }
         }
@@ -6643,7 +6662,7 @@ finally {
         if (m_isDraggingLauncher) {
             m_isDraggingLauncher = false;
             if (m_launcher) {
-                m_launcher->setScale(1.f);
+                m_launcher->setScale(m_launcherScale);
             }
             if (m_launcherMoved) {
                 saveLauncherPosition();
@@ -6784,7 +6803,7 @@ finally {
         if (m_isDraggingLauncher) {
             m_isDraggingLauncher = false;
             if (m_launcher) {
-                m_launcher->setScale(1.f);
+                m_launcher->setScale(m_launcherScale);
             }
             if (m_launcherMoved) {
                 saveLauncherPosition();

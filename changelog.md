@@ -1,5 +1,6 @@
 # v2.29
-- **the panel title follows the page.** every page of the deck now carries the same title in the same spot, and the title changes with the page (`log`, `stage`, `modes`, `settings`), so the card header reads the same way everywhere.
+- **the panel title follows the page.** every page of the deck now carries the same title in the same spot, and the title changes with the page (`log`, `stage`, `modes`, `settings`), so the card header reads the same way everywhere. it is a small caption rather than a second heading: it never gets wider than the highlight pill above it, and it follows the font scale setting like the rest of the text.
+- **the panel scale grows the whole ui.** the ceiling of the panel scale setting sat right at the size of the screen, so past about 105% the panel could not get any bigger and nothing followed it. the limit now leaves room for the full 120%, so every control, card and label inside the deck scales with the panel, and the floating launcher follows it too.
 - **mobile sizing.** on phones the deck now uses the whole safe area (100% instead of 97%) and the type is 93% of the desktop size.
 - **the scale sliders stop at 120%.** both the panel scale and the font scale now go from their minimum up to 120%, and the font keeps the size it always had at the default setting.
 - **the purple themes keep the stock logo.** `violet`, `grape` and `classic` sit right on the color of the logo art, so the mark stays in its own colors there instead of being flattened into the accent color.
