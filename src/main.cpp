@@ -8062,13 +8062,12 @@ finally {
             if (!runningScene) {
                 return;
             }
-            // The scene the event gave us is the one that is about to run. Only that one may
-            // be touched here: a scene that was replaced in the meantime can already be
-            // destroyed and its child array would be gone.
-            if (runningScene != scene && !typeinfo_cast<CCTransitionScene*>(runningScene)) {
-                return;
-            }
-            if (typeinfo_cast<CCTransitionScene*>(runningScene)) {
+            // The scene of the event is the scene that is about to run. It is only ever
+            // compared here, never dereferenced while it does not run: a scene that was
+            // replaced in the meantime can already be destroyed and its child array would
+            // be gone by then. While a transition runs the new scene is not the running
+            // one yet, so the build simply waits for the transition to finish.
+            if (runningScene != scene) {
                 if (attempts < 120) {
                     queueOverlayBuild(scene, attempts + 1);
                 }
