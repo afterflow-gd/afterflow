@@ -2568,7 +2568,7 @@ finally {
     constexpr float LOG_HEADER_Y = 320.f;
     constexpr float SETTINGS_HEADER_Y = 330.f;
     // the title of a page is a caption, not a heading: the tab bar already shows the word
-    constexpr float PAGE_TITLE_SCALE = 0.4f;
+    constexpr float PAGE_TITLE_SCALE = 0.2f;
     constexpr float LOG_DIVIDER_Y = 302.f;
     constexpr float LOG_LINE_START_Y = 282.f;
     constexpr float LOG_LINE_STEP = 44.f;
