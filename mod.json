@@ -261,7 +261,19 @@
       "type": "bool",
       "name": "glass look",
       "description": "frosted glass surfaces instead of the flat classic panel (switch it live from the style cell in the settings tab)",
-      "default": false
+      "default": true
+    },
+    "ui-language": {
+      "type": "enum",
+      "name": "language",
+      "description": "language of the panel text (switch it live from the lang cell in the settings tab)",
+      "default": "english",
+      "values": [
+        "english",
+        "spanish",
+        "vietnamese",
+        "russian"
+      ]
     },
     "ui-panel-scale": {
       "type": "float",

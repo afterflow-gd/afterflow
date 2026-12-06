@@ -826,6 +826,250 @@ namespace {
         return std::clamp(value, FONT_SCALE_MIN, FONT_SCALE_MAX) * boost;
     }
 
+    // ---------------------------------------------------------------------------
+    // panel language
+    //
+    // The english text is the key: every label in the deck is written as a plain
+    // english string and looked up here, so a missing translation falls back to
+    // english instead of showing an empty row. Format strings are translated whole
+    // and their placeholders are written as {0} {1} so a language can reorder them.
+    // ---------------------------------------------------------------------------
+    enum UiLanguage { LANG_EN = 0, LANG_ES, LANG_VI, LANG_RU, LANG_COUNT };
+
+    struct Translation {
+        char const* en;
+        char const* es;
+        char const* vi;
+        char const* ru;
+    };
+
+    inline Translation const* translationFor(std::string const& english) {
+        static Translation const TABLE[] = {
+            // tabs and page titles
+            { "log", "registro", "nhật ký", "журнал" },
+            { "stage", "etapa", "giai đoạn", "ступень" },
+            { "settings", "ajustes", "cài đặt", "настройки" },
+            { "modes", "modos", "chế độ", "режимы" },
+            // settings page
+            { "theme", "tema", "chủ đề", "тема" },
+            { "glow", "brillo", "phát sáng", "свечение" },
+            { "panel", "panel", "bảng", "панель" },
+            { "font", "fuente", "chữ", "шрифт" },
+            { "style", "estilo", "kiểu", "стиль" },
+            { "lang", "idioma", "ngôn ngữ", "язык" },
+            { "on", "activado", "bật", "вкл" },
+            { "off", "desactivado", "tắt", "выкл" },
+            { "glass", "vidrio", "kính", "стекло" },
+            { "classic", "clásico", "cổ điển", "классика" },
+            { "english", "inglés", "tiếng Anh", "английский" },
+            { "spanish", "español", "tiếng Tây Ban Nha", "испанский" },
+            { "vietnamese", "vietnamita", "tiếng Việt", "вьетнамский" },
+            { "russian", "ruso", "tiếng Nga", "русский" },
+            // theme names
+            { "violet", "violeta", "tím", "фиолет" },
+            { "ocean", "océano", "biển", "океан" },
+            { "mint", "menta", "bạc hà", "мята" },
+            { "amber", "ámbar", "hổ phách", "янтарь" },
+            { "rose", "rosa", "hồng", "роза" },
+            { "mono", "mono", "đơn sắc", "моно" },
+            { "ice", "hielo", "băng", "лёд" },
+            { "sunset", "atardecer", "hoàng hôn", "закат" },
+            { "grape", "uva", "nho", "виноград" },
+            { "lime", "lima", "chanh", "лайм" },
+            { "crimson", "carmesí", "đỏ thẫm", "багрянец" },
+            { "slate", "pizarra", "xám đá", "сланец" },
+            { "dark", "oscuro", "tối", "тьма" },
+            { "white", "blanco", "trắng", "белый" },
+            { "graphene", "grafeno", "graphene", "графен" },
+            // buttons and status
+            { "credits", "créditos", "giới thiệu", "авторы" },
+            { "import", "importar", "nhập", "импорт" },
+            { "export", "exportar", "xuất", "экспорт" },
+            { "tutorial", "tutorial", "hướng dẫn", "обучение" },
+            { "copy", "copiar", "sao chép", "копия" },
+            { "expand", "ampliar", "mở rộng", "развернуть" },
+            { "terminal", "terminal", "terminal", "терминал" },
+            { "done", "listo", "xong", "готово" },
+            { "skip", "omitir", "bỏ qua", "пропустить" },
+            { "buffer on", "búfer activo", "bộ đệm bật", "буфер вкл" },
+            { "buffer off", "búfer inactivo", "bộ đệm tắt", "буфер выкл" },
+            { "the game will reopen", "el juego se reabrirá", "trò chơi sẽ mở lại", "игра перезапустится" },
+            // stage page
+            { "tight", "ajustado", "chặt", "узкий" },
+            { "quick", "rápido", "nhanh", "быстрый" },
+            { "steady", "firme", "ổn định", "ровный" },
+            { "flow", "flujo", "dòng chảy", "поток" },
+            { "deep", "profundo", "sâu", "глубокий" },
+            { "wide", "amplio", "rộng", "широкий" },
+            { "max", "máximo", "tối đa", "макс" },
+            { "raw", "bruto", "thô", "сырой" },
+            { "all modes", "todos los modos", "mọi chế độ", "все режимы" },
+            { "wave", "onda", "sóng", "волна" },
+            { "tap a stage above to apply it", "toca una etapa arriba para aplicarla", "chạm một giai đoạn ở trên để áp dụng", "нажмите ступень выше, чтобы применить" },
+            { "raw input, nothing is buffered", "entrada directa, nada se almacena", "input thô, không có gì được đệm", "прямой ввод, ничего не буферизуется" },
+            { "+ custom", "+ personalizada", "+ tùy chỉnh", "+ своя" },
+            { "remove", "quitar", "xóa", "удалить" },
+            { "key unbound", "tecla sin asignar", "chưa gán phím", "клавиша не назначена" },
+            { "unbound", "sin asignar", "chưa gán", "не назначена" },
+            { "waiting for key press...  esc cancels, backspace clears", "esperando una tecla...  esc cancela, retroceso borra", "đang chờ phím...  esc hủy, backspace xóa", "ожидание нажатия...  esc отменяет, backspace очищает" },
+            { "tap + custom to make an editable copy of this stage", "toca + personalizada para crear una copia editable de esta etapa", "chạm + tùy chỉnh để tạo bản sửa được của giai đoạn này", "нажмите + своя, чтобы создать редактируемую копию ступени" },
+            { "custom stage limit reached", "se alcanzó el límite de etapas personalizadas", "đã đạt giới hạn giai đoạn tùy chỉnh", "достигнут предел своих ступеней" },
+            { "custom", "personalizada", "tùy chỉnh", "своя" },
+            { "stage: {0}", "etapa: {0}", "giai đoạn: {0}", "ступень: {0}" },
+            { "{0} {1} all  /  {2} {3} wave", "{0} {1} todos  /  {2} {3} onda", "{0} {1} mọi chế độ  /  {2} {3} sóng", "{0} {1} на всё  /  {2} {3} на волну" },
+            // modes page
+            { "ticks per mode", "ticks por modo", "tick mỗi chế độ", "тиков на режим" },
+            { "top row -5 / +5, bottom row - / +, tap the tile for auto", "fila superior -5 / +5, inferior - / +, toca el bloque para automático", "hàng trên -5 / +5, hàng dưới - / +, chạm ô để tự động", "верхний ряд -5 / +5, нижний - / +, нажмите плитку для авто" },
+            { "auto", "auto", "tự động", "авто" },
+            { "all auto", "todo auto", "tất cả tự động", "всё авто" },
+            { "cube", "cubo", "khối", "куб" },
+            { "ship", "nave", "tàu", "корабль" },
+            { "ball", "bola", "bóng", "шар" },
+            { "ufo", "ovni", "đĩa bay", "нло" },
+            { "robot", "robot", "robot", "робот" },
+            { "spider", "araña", "nhện", "паук" },
+            { "swing", "balanceo", "đung đưa", "маятник" },
+            // log page
+            { "activity log", "registro de actividad", "nhật ký hoạt động", "журнал событий" },
+            { "0 events", "0 eventos", "0 sự kiện", "0 событий" },
+            { "/ 0 events", "/ 0 eventos", "/ 0 sự kiện", "/ 0 событий" },
+            { "drag or scroll to move - tap the list to jump back to latest", "arrastra o desplaza para mover - toca la lista para volver a lo último", "kéo hoặc cuộn để di chuyển - chạm danh sách để về mới nhất", "перетаскивайте или прокручивайте - нажмите список, чтобы вернуться к последним" },
+            // credits
+            { "afterflow - who put it together", "afterflow - quién lo hizo", "afterflow - ai đã tạo nên", "afterflow — кто это сделал" },
+            { "creator of afterflow + original ui", "creador de afterflow + interfaz original", "người tạo ra afterflow + giao diện gốc", "автор afterflow и оригинального интерфейса" },
+            { "the liquid glass style - port of the community fork", "el estilo de vidrio líquido - port de un fork de la comunidad", "kiểu kính lỏng - bản port từ fork cộng đồng", "стиль жидкого стекла — порт форка сообщества" },
+            { "baller.w21 - mobile support and a ton of stuff", "baller.w21 - soporte móvil y muchísimas cosas más", "baller.w21 - hỗ trợ di động và rất nhiều thứ", "baller.w21 — поддержка мобильных и очень много всего" },
+            { "tick", "tick", "tick", "тик" },
+            { "ticks", "ticks", "tick", "тиков" },
+            { "ticks-few", "tick", "tick", "тика" },
+            { "events-few", "eventos", "sự kiện", "события" },
+            { "raw input / stage disabled", "entrada directa / etapa apagada", "input thô / giai đoạn tắt", "прямой ввод / ступень выкл" },
+            { "event", "evento", "sự kiện", "событие" },
+            { "events", "eventos", "sự kiện", "событий" },
+            { "console", "consola", "console", "консоль" },
+            { "path", "ruta", "đường dẫn", "путь" },
+            { "unknown", "desconocida", "không rõ", "неизвестно" },
+            { "go", "ir", "đi", "далее" },
+            { "next", "siguiente", "tiếp", "далее" },
+            { "cycle stages", "cambiar etapas", "luân phiên giai đoạn", "смена ступеней" },
+            { "control panel", "panel de control", "bảng điều khiển", "панель управления" },
+            { "nyxx6_1 - a ton of ideas", "nyxx6_1 - muchísimas ideas", "nyxx6_1 - rất nhiều ý tưởng", "nyxx6_1 — очень много идей" },
+            // tutorial (full sentences: the card re-wraps them per language)
+            { "welcome to afterflow", "bienvenido a afterflow", "chào mừng đến afterflow", "добро пожаловать в afterflow" },
+            { "afterflow fixes your early clicks so they land accurately. this quick tour shows what each tab does, and you can skip it right now.", "afterflow corrige tus clics anticipados para que caigan con precisión. este tour rápido muestra qué hace cada pestaña, y puedes omitirlo ahora mismo.", "afterflow sửa những cú nhấn sớm của bạn để chúng rơi đúng lúc. chuyến tham quan nhanh này cho biết mỗi tab làm gì, và bạn có thể bỏ qua ngay bây giờ.", "afterflow исправляет ранние нажатия, чтобы они срабатывали точно. этот короткий тур покажет, что делает каждая вкладка, и его можно пропустить прямо сейчас." },
+            { "the panel", "el panel", "bảng điều khiển", "панель" },
+            { "the game pauses while this panel is open.", "el juego se pausa mientras este panel está abierto.", "trò chơi sẽ tạm dừng khi bảng này đang mở.", "игра ставится на паузу, пока эта панель открыта." },
+            { "close it any time with the x in the top right.", "ciérralo cuando quieras con la x de arriba a la derecha.", "đóng lại bất cứ lúc nào bằng chữ x ở góc trên bên phải.", "закрывайте её в любой момент крестиком в правом верхнем углу." },
+            { "close it with the x or {0}.", "ciérralo con la x o con {0}.", "đóng bằng chữ x hoặc {0}.", "закройте крестиком или клавишей {0}." },
+            { "the text up top shows whether the buffer is on.", "el texto de arriba muestra si el búfer está activo.", "dòng chữ phía trên cho biết bộ đệm đang bật hay tắt.", "текст сверху показывает, включён ли буфер." },
+            { "tap the afterflow logo any time to replay this tour.", "toca el logo de afterflow cuando quieras para repetir este tour.", "chạm logo afterflow bất cứ lúc nào để xem lại tour này.", "нажмите на логотип afterflow в любое время, чтобы повторить тур." },
+            { "log tab", "pestaña de registro", "tab nhật ký", "вкладка журнала" },
+            { "a live feed of what afterflow is doing: stage changes, predictions and update checks.", "un feed en vivo de lo que hace afterflow: cambios de etapa, predicciones y comprobaciones de actualización.", "luồng trực tiếp về những gì afterflow đang làm: đổi giai đoạn, dự đoán và kiểm tra cập nhật.", "живая лента того, что делает afterflow: смена ступеней, предсказания и проверки обновлений." },
+            { "copy puts the whole log on your clipboard.", "copiar pone todo el registro en tu portapapeles.", "sao chép đưa toàn bộ nhật ký vào bộ nhớ tạm.", "копия отправляет весь журнал в буфер обмена." },
+            { "the chips at the bottom show which extras are on: console, wave and path.", "las etiquetas de abajo muestran qué extras están activos: consola, onda y ruta.", "các nhãn ở dưới cho biết tiện ích nào đang bật: console, sóng và đường dẫn.", "метки внизу показывают, какие дополнения включены: консоль, волна и путь." },
+            { "terminal opens the log in its own window.", "terminal abre el registro en su propia ventana.", "terminal mở nhật ký trong cửa sổ riêng.", "терминал открывает журнал в отдельном окне." },
+            { "stage tab", "pestaña de etapas", "tab giai đoạn", "вкладка ступеней" },
+            { "a stage is how far afterflow may delay a click to fix it.", "una etapa es cuánto puede retrasar afterflow un clic para corregirlo.", "giai đoạn là mức afterflow có thể trì hoãn một cú nhấn để sửa nó.", "ступень — это насколько afterflow может задержать нажатие, чтобы исправить его." },
+            { "the numbers are ticks: 4 ticks is one frame at 60 fps.", "los números son ticks: 4 ticks es un fotograma a 60 fps.", "các con số là tick: 4 tick là một khung hình ở 60 fps.", "числа — это тики: 4 тика — это один кадр при 60 fps." },
+            { "a higher stage can correct earlier clicks.", "una etapa más alta puede corregir clics más tempranos.", "giai đoạn cao hơn có thể sửa những cú nhấn sớm hơn.", "более высокая ступень исправляет более ранние нажатия." },
+            { "tap a stage to switch to it.", "toca una etapa para cambiar a ella.", "chạm một giai đoạn để chuyển sang.", "нажмите на ступень, чтобы выбрать её." },
+            { "tap a stage to switch, or press {0} to cycle.", "toca una etapa para cambiar, o pulsa {0} para rotar.", "chạm để chuyển giai đoạn, hoặc nhấn {0} để luân phiên.", "нажмите на ступень или используйте {0} для переключения." },
+            { "the last stage is off, so your clicks are left untouched.", "la última etapa está apagada, así que tus clics quedan intactos.", "giai đoạn cuối là tắt, nên cú nhấn của bạn được giữ nguyên.", "последняя ступень выключена, ваши нажатия остаются как есть." },
+            { "custom stages", "etapas personalizadas", "giai đoạn tùy chỉnh", "свои ступени" },
+            { "tap + custom to copy the selected stage (up to 4).", "toca + personalizada para copiar la etapa seleccionada (hasta 4).", "chạm + tùy chỉnh để sao chép giai đoạn đang chọn (tối đa 4).", "нажмите + своя, чтобы скопировать выбранную ступень (до 4)." },
+            { "then drag the slider, tap the number and type, or use -5 / -1 / +1 / +5 to set the delay for all and wave.", "luego arrastra el control, toca el número y escribe, o usa -5 / -1 / +1 / +5 para ajustar el retardo de todos y onda.", "sau đó kéo thanh trượt, chạm vào số và gõ, hoặc dùng -5 / -1 / +1 / +5 để đặt độ trễ cho mọi chế độ và sóng.", "затем тяните ползунок, нажмите на число и введите, или используйте -5 / -1 / +1 / +5 для задержки всех режимов и волны." },
+            { "remove deletes the selected custom stage.", "quitar borra la etapa personalizada seleccionada.", "xóa sẽ xóa giai đoạn tùy chỉnh đang chọn.", "удалить убирает выбранную свою ступень." },
+            { "going over 120 ticks may lag or work worse.", "pasar de 120 ticks puede ir lento o funcionar peor.", "vượt quá 120 tick có thể gây lag hoặc hoạt động kém hơn.", "свыше 120 тиков возможны лаги или худшая работа." },
+            { "settings tab", "pestaña de ajustes", "tab cài đặt", "вкладка настроек" },
+            { "pick a theme to change the panel colors.", "elige un tema para cambiar los colores del panel.", "chọn chủ đề để đổi màu của bảng.", "выберите тему, чтобы изменить цвета панели." },
+            { "glow turns the soft glow behind the panel on or off.", "brillo activa o desactiva el brillo suave detrás del panel.", "phát sáng bật hoặc tắt hiệu ứng phát sáng mờ phía sau bảng.", "свечение включает или выключает мягкое свечение за панелью." },
+            { "credits (top right) shows who helped make this.", "créditos (arriba a la derecha) muestra quién ayudó a crear esto.", "giới thiệu (góc trên bên phải) cho biết ai đã tạo nên phần mềm này.", "авторы (в правом верхнем углу) показывают, кто это делал." },
+            { "export copies your tuning as json, import loads it back.", "exportar copia tu ajuste como json, importar lo carga.", "xuất sẽ sao chép cấu hình của bạn dưới dạng json, nhập sẽ tải lại.", "экспорт сохраняет вашу настройку в json, импорт загружает её обратно." },
+            { "you're all set", "ya está todo", "bạn đã sẵn sàng", "всё готово" },
+            { "that's everything.", "eso es todo.", "đó là tất cả.", "это всё." },
+            { "tap the afterflow logo any time to see this tour again.", "toca el logo de afterflow cuando quieras para ver este tour otra vez.", "chạm logo afterflow bất cứ lúc nào để xem lại tour này.", "нажмите на логотип afterflow в любое время, чтобы снова увидеть тур." },
+        };
+        for (auto const& entry : TABLE) {
+            if (english == entry.en) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    int uiLanguage() {
+        std::string const value = Mod::get()->getSettingValue<std::string>("ui-language");
+        if (value == "spanish") return LANG_ES;
+        if (value == "vietnamese") return LANG_VI;
+        if (value == "russian") return LANG_RU;
+        return LANG_EN;
+    }
+
+    char const* uiLanguageName(int language) {
+        switch (language) {
+            case LANG_ES: return "spanish";
+            case LANG_VI: return "vietnamese";
+            case LANG_RU: return "russian";
+            default: return "english";
+        }
+    }
+
+    std::string tr(std::string const& english) {        int const language = uiLanguage();
+        if (language == LANG_EN) {
+            return english;
+        }
+        auto const* entry = translationFor(english);
+        if (!entry) {
+            return english;
+        }
+        switch (language) {
+            case LANG_ES: return entry->es;
+            case LANG_VI: return entry->vi;
+            case LANG_RU: return entry->ru;
+            default: return english;
+        }
+    }
+
+    // fmt validates a format string at compile time, which a translated (runtime) string
+    // cannot satisfy, so translated format strings go through vformat with named arguments
+    template <class... Args>
+    std::string trFormat(std::string const& format, Args&... args) {
+        return fmt::vformat(format, fmt::make_format_args(args...));
+    }
+
+    // russian counts need three word forms chosen by the number, everything else only has
+    // singular and plural (vietnamese does not inflect at all, so one and many are equal)
+    std::string countNoun(int count, char const* one, char const* few, char const* many) {
+        if (uiLanguage() == LANG_RU) {
+            int const lastDigit = std::abs(count) % 10;
+            int const lastTwo = std::abs(count) % 100;
+            if (lastDigit == 1 && lastTwo != 11) {
+                return tr(one);
+            }
+            if (lastDigit >= 2 && lastDigit <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+                return tr(few);
+            }
+            return tr(many);
+        }
+        return count == 1 ? tr(one) : tr(many);
+    }
+
+    std::string tickUnit(int count) {
+        return countNoun(count, "tick", "ticks-few", "ticks");
+    }
+
+    std::string eventUnit(int count) {
+        return countNoun(count, "event", "events-few", "events");
+    }
+
+    // our panel fonts and cocos' bigFont only carry ascii glyphs, so any text with accents,
+    // cyrillic or vietnamese diacritics has to go through chatFont, the one font in the game
+    // that covers all of them - otherwise those letters simply do not draw
+    bool uiFontNeedsFallback() {
+        return uiLanguage() != LANG_EN;
+    }
+
+
     std::filesystem::path macTerminalCommandPath() {
         return macRuntimeDir() / "afterflow-terminal.command";
     }
@@ -1524,7 +1768,7 @@ finally {
     std::string keybindList(std::string_view settingName) {
         auto keybinds = Mod::get()->getSettingValue<std::vector<Keybind>>(settingName);
         if (keybinds.empty()) {
-            return "unbound";
+            return tr("unbound");
         }
         std::string outputText;
         for (auto const& keybind : keybinds) {
@@ -1921,7 +2165,8 @@ finally {
 
                     setUpdateOverlayText("Update complete! Restarting in 3 seconds...");
                     if (updateOverlay.hintLabel) {
-                        updateOverlay.hintLabel->setString("the game will reopen");
+                        auto const reopen = tr("the game will reopen");
+                        updateOverlay.hintLabel->setString(reopen.c_str());
                     }
                     if (updateOverlay.layer) {
                         updateOverlay.layer->runAction(CCSequence::create(
@@ -2657,7 +2902,7 @@ finally {
     constexpr float SETTINGS_STEP_SCALE = 0.32f;
     constexpr float SETTINGS_CAPTION_SCALE = 0.18f;
     constexpr float SETTINGS_BUTTON_SCALE = 0.32f;
-    constexpr int SETTINGS_CELL_COUNT = 4;
+    constexpr int SETTINGS_CELL_COUNT = 5;
     constexpr float SETTINGS_CELL_GAP = 10.f;
     constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
     // cells 1 and 2 (panel, font) carry the -/+ steppers, cell 3 (style) is a plain toggle
@@ -2831,11 +3076,17 @@ finally {
     }
 
     char const* displayFont() {
+        if (uiFontNeedsFallback()) {
+            return "chatFont.fnt";
+        }
         static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-display.fnt"_spr) ? "afterflow-display.fnt"_spr : "bigFont.fnt";
         return font;
     }
 
     char const* bodyFont() {
+        if (uiFontNeedsFallback()) {
+            return "chatFont.fnt";
+        }
         static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-body.fnt"_spr) ? "afterflow-body.fnt"_spr : "bigFont.fnt";
         return font;
     }
@@ -3752,12 +4003,12 @@ finally {
         return CCRect(CHIP_X + static_cast<float>(index) * (CHIP_WIDTH + CHIP_GAP), CHIP_Y, CHIP_WIDTH, CHIP_HEIGHT);
     }
 
-    char const* chipName(int index) {
+    std::string chipName(int index) {
         static char const* names[CHIP_COUNT] = { "console", "wave", "path" };
         if (index < 0 || index >= CHIP_COUNT) {
-            return "";
+            return {};
         }
-        return names[index];
+        return tr(names[index]);
     }
 
     CCRect tabSlotRect(int index) {
@@ -3769,12 +4020,12 @@ finally {
         );
     }
 
-    char const* tabName(int index) {
+    std::string tabName(int index) {
         static char const* names[TAB_COUNT] = { "log", "stage", "settings", "modes" };
         if (index < 0 || index >= TAB_COUNT) {
-            return "";
+            return {};
         }
-        return names[index];
+        return tr(names[index]);
     }
 
     constexpr float MODE_TICK_TILE_W = 150.f;
@@ -3877,10 +4128,12 @@ finally {
 
     CCRect settingsCellRect(int index) {
         float const innerWidth = CONTENT_WIDTH - 32.f;
-        // the glow toggle and the style toggle share the top row, two plain stepper cells sit under them
-        if (index == 0 || index == 3) {
-            float const width = (innerWidth - SETTINGS_CELL_GAP) * 0.5f;
-            float const x = CONTENT_X + 16.f + (index == 3 ? width + SETTINGS_CELL_GAP : 0.f);
+        // the top row carries three toggles (glow, style, language), the bottom row the two
+        // stepper cells (panel, font)
+        if (index == 0 || index == 3 || index == 4) {
+            int const column = index == 0 ? 0 : (index == 3 ? 1 : 2);
+            float const width = (innerWidth - SETTINGS_CELL_GAP * 2.f) / 3.f;
+            float const x = CONTENT_X + 16.f + static_cast<float>(column) * (width + SETTINGS_CELL_GAP);
             return CCRect(x, SETTINGS_ROW_Y[0] - 22.f, width, 44.f);
         }
         int const column = index - 1;
@@ -3925,9 +4178,9 @@ finally {
 
     std::string stageTitleAt(int index) {
         if (index >= STAGE_TABLE_SIZE) {
-            return fmt::format("custom {}", index - STAGE_TABLE_SIZE + 1);
+            return fmt::format("{} {}", tr("custom"), index - STAGE_TABLE_SIZE + 1);
         }
-        return stageLabelAt(index);
+        return tr(stageLabelAt(index));
     }
 
     std::string stageKeySetting(int stageIndex) {
@@ -3972,7 +4225,8 @@ finally {
                 continue;
             }
             if (keybindOnSetting(settingName, candidate)) {
-                return fmt::format("stage: {}", stageTitleAt(stageIndex));
+                auto ownerTitle = stageTitleAt(stageIndex);
+                return trFormat(tr("stage: {0}"), ownerTitle);
             }
         }
         return {};
@@ -4193,6 +4447,46 @@ finally {
     constexpr int TF_SWATCHES = 11;
     constexpr int TF_CONFIG = 12;
 
+    // The tutorial card is a fixed grid of lines, and english was hand-wrapped to it. No
+    // other language breaks on the same words, so a translated sentence is re-wrapped here
+    // and each line is then fitted to the card width by the code that draws it.
+    constexpr size_t TUTORIAL_LINE_CHARS = 44;
+
+    std::vector<std::string> wrapTutorialLines(std::string const& sentence) {
+        std::vector<std::string> lines;
+        std::string current;
+        size_t start = 0;
+        while (start < sentence.size()) {
+            size_t end = sentence.find(' ', start);
+            if (end == std::string::npos) {
+                end = sentence.size();
+            }
+            auto word = sentence.substr(start, end - start);
+            if (!current.empty() && current.size() + 1 + word.size() > TUTORIAL_LINE_CHARS) {
+                lines.push_back(current);
+                current.clear();
+            }
+            if (!current.empty()) {
+                current += " ";
+            }
+            current += word;
+            start = end + 1;
+        }
+        if (!current.empty()) {
+            lines.push_back(current);
+        }
+        if (lines.empty()) {
+            lines.push_back(sentence);
+        }
+        return lines;
+    }
+
+    void addTutorialLines(std::vector<std::string>& into, std::string const& sentence) {
+        for (auto& line : wrapTutorialLines(tr(sentence))) {
+            into.push_back(std::move(line));
+        }
+    }
+
     struct TutorialStep {
         std::string title;
         int tab;
@@ -4206,57 +4500,71 @@ finally {
     std::vector<TutorialStep> tutorialSteps() {
         bool const mobile = isMobileHost();
         std::vector<TutorialStep> steps;
-        steps.push_back({ "welcome to afterflow", -1, {
-            "afterflow fixes your early clicks so they land",
-            "accurately. this quick tour shows what each tab",
-            "does, and you can skip it right now.",
-        }, TF_NONE, false, TF_LOGO, TF_NONE });
-        steps.push_back({ "the panel", 0, {
+
+        auto build = [](std::vector<std::string> const& sentences) {
+            std::vector<std::string> lines;
+            for (auto const& sentence : sentences) {
+                addTutorialLines(lines, sentence);
+            }
+            return lines;
+        };
+
+        // the key names are runtime values, so these two lines are formatted before the
+        // sentences are wrapped
+        std::string panelCloseLine = "close it any time with the x in the top right.";
+        if (!mobile) {
+            auto const panelKeyName = panelKey();
+            panelCloseLine = trFormat(tr("close it with the x or {0}."), panelKeyName);
+        }
+        std::string stageSwitchLine = "tap a stage to switch to it.";
+        if (!mobile) {
+            auto const stageKeyName = stageKey();
+            stageSwitchLine = trFormat(tr("tap a stage to switch, or press {0} to cycle."), stageKeyName);
+        }
+
+        steps.push_back({ tr("welcome to afterflow"), -1, build({
+            "afterflow fixes your early clicks so they land accurately. this quick tour shows what each tab does, and you can skip it right now.",
+        }), TF_NONE, false, TF_LOGO, TF_NONE });
+        steps.push_back({ tr("the panel"), 0, build({
             "the game pauses while this panel is open.",
-            mobile ? std::string("close it any time with the x in the top right.")
-                   : fmt::format("close it with the x or {}.", panelKey()),
+            panelCloseLine,
             "the text up top shows whether the buffer is on.",
             "tap the afterflow logo any time to replay this tour.",
-        }, TF_DISMISS, false, TF_HEADER, TF_NONE });
-        TutorialStep logStep{ "log tab", -1, {
-            "a live feed of what afterflow is doing:",
-            "stage changes, predictions and update checks.",
+        }), TF_DISMISS, false, TF_HEADER, TF_NONE });
+        auto logSentences = std::vector<std::string>{
+            "a live feed of what afterflow is doing: stage changes, predictions and update checks.",
             "copy puts the whole log on your clipboard.",
-            "the chips at the bottom show which extras are on:",
-            "console, wave and path.",
-        }, TF_TAB0, true, TF_LOGPANE, TF_COPY };
+            "the chips at the bottom show which extras are on: console, wave and path.",
+        };
         if (!mobile) {
-            logStep.lines.push_back("terminal opens the log in its own window.");
+            logSentences.push_back("terminal opens the log in its own window.");
         }
-        steps.push_back(logStep);
-        steps.push_back({ "stage tab", -1, {
+        steps.push_back({ tr("log tab"), -1, build(logSentences), TF_TAB0, true, TF_LOGPANE, TF_COPY });
+        steps.push_back({ tr("stage tab"), -1, build({
             "a stage is how far afterflow may delay a click to fix it.",
             "the numbers are ticks: 4 ticks is one frame at 60 fps.",
             "a higher stage can correct earlier clicks.",
-            mobile ? std::string("tap a stage to switch to it.")
-                   : fmt::format("tap a stage to switch, or press {} to cycle.", stageKey()),
+            stageSwitchLine,
             "the last stage is off, so your clicks are left untouched.",
-        }, TF_TAB1, true, TF_STAGETRACK, TF_NONE });
-        steps.push_back({ "custom stages", 1, {
+        }), TF_TAB1, true, TF_STAGETRACK, TF_NONE });
+        steps.push_back({ tr("custom stages"), 1, build({
             "tap + custom to copy the selected stage (up to 4).",
-            "then drag the slider, tap the number and type, or use",
-            "-5 / -1 / +1 / +5 to set the delay for all and wave.",
+            "then drag the slider, tap the number and type, or use -5 / -1 / +1 / +5 to set the delay for all and wave.",
             "remove deletes the selected custom stage.",
             "going over 120 ticks may lag or work worse.",
-        }, TF_CUSTOM, false, TF_CUSTOM, TF_SLIDER });
-        steps.push_back({ "settings tab", -1, {
+        }), TF_CUSTOM, false, TF_CUSTOM, TF_SLIDER });
+        steps.push_back({ tr("settings tab"), -1, build({
             "pick a theme to change the panel colors.",
             "glow turns the soft glow behind the panel on or off.",
             "credits (top right) shows who helped make this.",
             "export copies your tuning as json, import loads it back.",
-        }, TF_TAB2, true, TF_SWATCHES, TF_CONFIG });
-        steps.push_back({ "you're all set", -1, {
+        }), TF_TAB2, true, TF_SWATCHES, TF_CONFIG });
+        steps.push_back({ tr("you're all set"), -1, build({
             "that's everything.",
             "tap the afterflow logo any time to see this tour again.",
-        }, TF_NONE, false, TF_LOGO, TF_NONE });
+        }), TF_NONE, false, TF_LOGO, TF_NONE });
         return steps;
     }
-
     float tutorialCardHeight(size_t lineCount) {
         return 142.f + 22.f * static_cast<float>(lineCount);
     }
@@ -4869,7 +5177,7 @@ finally {
         m_statusBeacon = makeDrawNode();
         m_deck->addChild(m_statusBeacon, 2);
 
-        m_statusLabel = makeLabel("buffer on", false, 0.68f, lightSurface() ? softTextColor() : secondaryColor());
+        m_statusLabel = makeLabel(tr("buffer on"), false, 0.68f, lightSurface() ? softTextColor() : secondaryColor());
         m_statusLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_statusLabel->setPosition(CCPoint(CONTENT_RIGHT - 170.f, HEADER_Y));
         m_deck->addChild(m_statusLabel, 3);
@@ -4892,7 +5200,7 @@ finally {
         m_deck->addChild(m_activityLabel, 3);
 
         float activityWidth = m_activityLabel->getContentSize().width * m_activityLabel->getScale();
-        m_activityCountLabel = makeLabel("/ 0 events", false, 0.62f, softTextColor());
+        m_activityCountLabel = makeLabel(fmt::format("/ 0 {}", eventUnit(0)), false, 0.62f, softTextColor());
         m_activityCountLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_activityCountLabel->setPosition(CCPoint(LOG_X + 22.f + activityWidth + 10.f, LOG_HEADER_Y));
         m_deck->addChild(m_activityCountLabel, 3);
@@ -4900,14 +5208,14 @@ finally {
         m_copyButton = makeDeckButton(
             m_deck,
             CCRect(COPY_X, COPY_Y, COPY_WIDTH, COPY_HEIGHT),
-            "copy",
+            tr("copy"),
             false,
             false,
             0.60f
         );
         m_copyLabel = childByType<CCLabelBMFont>(m_copyButton);
 
-        m_logExpandButton = makeDeckButton(m_deck, logExpandRect(), "expand", false, false, 0.44f);
+        m_logExpandButton = makeDeckButton(m_deck, logExpandRect(), tr("expand"), false, false, 0.44f);
         if (m_logExpandButton) {
             if (auto* label = childByType<CCLabelBMFont>(m_logExpandButton)) {
                 fitLabelToWidth(label, LOG_EXPAND_WIDTH - 16.f);
@@ -4922,7 +5230,7 @@ finally {
             m_activityLines[index] = line;
         }
 
-        m_stageNameLabel = makeLabel("tight", true, 0.62f, onSurfaceStrong());
+        m_stageNameLabel = makeLabel(tr("tight"), true, 0.62f, onSurfaceStrong());
         m_stageNameLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_stageNameLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_NAME_Y));
         m_deck->addChild(m_stageNameLabel, 3);
@@ -4941,7 +5249,7 @@ finally {
         m_deck->addChild(m_stageTrack, 1);
         for (int index = 0; index < stageTotalCount() && index < STAGE_MAX_STAGES; ++index) {
             auto cell = stageCellRect(index);
-            auto* nameLabel = makeLabel(stageLabelAt(index), false, 0.58f, softTextColor());
+            auto* nameLabel = makeLabel(tr(stageLabelAt(index)), false, 0.58f, softTextColor());
             if (!nameLabel) {
                 continue;
             }
@@ -4954,28 +5262,28 @@ finally {
             m_stageNameLabels[index] = nameLabel;
         }
 
-        if (auto* allLabel = makeLabel("all modes", false, 0.66f, softTextColor())) {
+        if (auto* allLabel = makeLabel(tr("all modes"), false, 0.66f, softTextColor())) {
             fitLabelToWidth(allLabel, TICK_LABEL_MAX_WIDTH);
             allLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
             allLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_TIMING_ALL_Y));
             m_deck->addChild(allLabel, 3);
             m_stageTimingLabels[0] = allLabel;
         }
-        if (auto* waveLabel = makeLabel("wave", false, 0.66f, softTextColor())) {
+        if (auto* waveLabel = makeLabel(tr("wave"), false, 0.66f, softTextColor())) {
             fitLabelToWidth(waveLabel, TICK_LABEL_MAX_WIDTH);
             waveLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
             waveLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_TIMING_WAVE_Y));
             m_deck->addChild(waveLabel, 3);
             m_stageTimingLabels[1] = waveLabel;
         }
-        if (auto* hint = makeLabel("tap a stage above to apply it", false, 0.60f, faintTextColor())) {
+        if (auto* hint = makeLabel(tr("tap a stage above to apply it"), false, 0.60f, faintTextColor())) {
             hint->setAnchorPoint(CCPoint(0.f, 0.5f));
             hint->setPosition(CCPoint(LOG_X + 22.f, STAGE_HINT_Y));
             m_deck->addChild(hint, 3);
             m_stageTimingLabels[2] = hint;
         }
         if (!isMobileHost()) {
-            if (auto* keyLabel = makeLabel("key unbound", false, 0.58f, accentColor())) {
+            if (auto* keyLabel = makeLabel(tr("key unbound"), false, 0.58f, accentColor())) {
                 auto keyRect = stageKeyRect();
                 fitLabelToWidth(keyLabel, keyRect.size.width - 16.f);
                 keyLabel->setPosition(CCPoint(keyRect.getMidX(), keyRect.getMidY()));
@@ -5013,14 +5321,14 @@ finally {
                 }
             }
         }
-        if (auto* addLabel = makeLabel("+ custom", false, 0.62f, accentColor())) {
+        if (auto* addLabel = makeLabel(tr("+ custom"), false, 0.62f, accentColor())) {
             auto addRect = customAddRect();
             fitLabelToWidth(addLabel, addRect.size.width - 12.f);
             addLabel->setPosition(CCPoint(addRect.getMidX(), addRect.getMidY()));
             m_deck->addChild(addLabel, 3);
             m_customAddLabel = addLabel;
         }
-        if (auto* removeLabel = makeLabel("remove", false, 0.62f, warningColor())) {
+        if (auto* removeLabel = makeLabel(tr("remove"), false, 0.62f, warningColor())) {
             auto removeRect = customRemoveRect();
             fitLabelToWidth(removeLabel, removeRect.size.width - 12.f);
             removeLabel->setPosition(CCPoint(removeRect.getMidX(), removeRect.getMidY()));
@@ -5057,7 +5365,7 @@ finally {
         drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_TOP, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
         drawCurvedRectFlat(m_settingsBar, CCRect(CONTENT_X + 20.f, SETTINGS_DIVIDER_BOTTOM, CONTENT_WIDTH - 40.f, 1.f), 0.5f, panelTint(18), panelTint(18), 0.f);
 
-        if (auto* themeLabel = makeLabel("theme", true, SETTINGS_CAPTION_SCALE, faintTextColor())) {
+        if (auto* themeLabel = makeLabel(tr("theme"), true, SETTINGS_CAPTION_SCALE, faintTextColor())) {
             themeLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
             themeLabel->setPosition(CCPoint(CONTENT_X + 20.f, THEME_LABEL_Y));
             m_deck->addChild(themeLabel, 3);
@@ -5086,10 +5394,11 @@ finally {
             }
         }
 
-        char const* settingsNames[SETTINGS_CELL_COUNT] = { "glow", "panel", "font", "style" };
+        char const* settingsNames[SETTINGS_CELL_COUNT] = { "glow", "panel", "font", "style", "lang" };
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
             auto rect = settingsCellRect(cell);
-            if (auto* name = makeLabel(settingsNames[cell], false, SETTINGS_NAME_SCALE, softTextColor())) {
+            if (auto* name = makeLabel(tr(settingsNames[cell]), false, SETTINGS_NAME_SCALE, softTextColor())) {
+                fitLabelToWidth(name, rect.size.width * 0.48f);
                 name->setAnchorPoint(CCPoint(0.f, 0.5f));
                 name->setPosition(CCPoint(rect.getMinX() + 16.f, rect.getMidY()));
                 m_deck->addChild(name, 3);
@@ -5099,6 +5408,13 @@ finally {
                 ? settingsStepRect(cell, false).getMinX() - 10.f
                 : rect.getMaxX() - 16.f;
             if (auto* value = makeLabel("", false, SETTINGS_VALUE_SCALE, logTextColor())) {
+                float const nameRoom = m_settingsNameLabels[cell]
+                    ? m_settingsNameLabels[cell]->getContentSize().width * m_settingsNameLabels[cell]->getScale()
+                    : 0.f;
+                float const valueRoom = (cell == 1 || cell == 2)
+                    ? valueRight - rect.getMinX() - 24.f
+                    : rect.size.width - 32.f - nameRoom - 8.f;
+                fitLabelToWidth(value, std::max(valueRoom, 30.f));
                 value->setAnchorPoint(CCPoint(1.f, 0.5f));
                 value->setPosition(CCPoint(valueRight, rect.getMidY()));
                 m_deck->addChild(value, 3);
@@ -5116,9 +5432,9 @@ finally {
             }
         }
 
-        m_importButton = makeDeckButton(m_deck, configButtonRect(0), "import", false, false, SETTINGS_BUTTON_SCALE);
-        m_exportButton = makeDeckButton(m_deck, configButtonRect(1), "export", false, false, SETTINGS_BUTTON_SCALE);
-        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), "tutorial", false, false, SETTINGS_BUTTON_SCALE, true);
+        m_importButton = makeDeckButton(m_deck, configButtonRect(0), tr("import"), false, false, SETTINGS_BUTTON_SCALE);
+        m_exportButton = makeDeckButton(m_deck, configButtonRect(1), tr("export"), false, false, SETTINGS_BUTTON_SCALE);
+        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, true);
 
         m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
         m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
@@ -5147,13 +5463,13 @@ finally {
             }
         }
         drawCurvedRect(m_modeTicksBar, modeTicksAutoRect(), 7.f, panelTint(10), panelTint(28), 1.f);
-        if (auto* header = makeLabel("ticks per mode", true, 0.62f, logTextColor())) {
+        if (auto* header = makeLabel(tr("ticks per mode"), true, 0.62f, logTextColor())) {
             header->setAnchorPoint(CCPoint(0.f, 0.5f));
             header->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
             m_modeTicksPane->addChild(header, 2);
             m_modeTicksHeaderLabel = header;
         }
-        if (auto* hint = makeLabel("top row -5 / +5, bottom row - / +, tap the tile for auto", false, 0.58f, faintTextColor())) {
+        if (auto* hint = makeLabel(tr("top row -5 / +5, bottom row - / +, tap the tile for auto"), false, 0.58f, faintTextColor())) {
             fitLabelToWidth(hint, CONTENT_WIDTH - 44.f);
             hint->setAnchorPoint(CCPoint(0.f, 0.5f));
             hint->setPosition(CCPoint(LOG_X + 22.f, MODE_TICKS_HINT_Y));
@@ -5198,14 +5514,14 @@ finally {
                         m_modeTickIcons[index] = icon;
                     }
                 }
-                if (auto* name = makeLabel(MODE_TICK_NAMES[index], true, 0.56f, softTextColor())) {
+                if (auto* name = makeLabel(tr(MODE_TICK_NAMES[index]), true, 0.56f, softTextColor())) {
                     fitLabelToWidth(name, MODE_TICK_TILE_W - 20.f);
                     name->setAnchorPoint(CCPoint(0.5f, 0.5f));
                     name->setPosition(CCPoint(cell.getMidX(), cell.getMaxY() - 10.f));
                     m_modeTicksPane->addChild(name, 2);
                     m_modeTickNameLabels[index] = name;
                 }
-                if (auto* value = makeLabel("auto", false, 0.54f, faintTextColor())) {
+                if (auto* value = makeLabel(tr("auto"), false, 0.54f, faintTextColor())) {
                     value->setAnchorPoint(CCPoint(0.5f, 0.5f));
                     value->setPosition(CCPoint(cell.getMidX(), cell.getMaxY() - 46.f));
                     m_modeTicksPane->addChild(value, 2);
@@ -5223,7 +5539,7 @@ finally {
                 }
             }
         }
-        if (auto* autoLabel = makeLabel("all auto", false, 0.60f, accentColor())) {
+        if (auto* autoLabel = makeLabel(tr("all auto"), false, 0.60f, accentColor())) {
             auto rect = modeTicksAutoRect();
             fitLabelToWidth(autoLabel, rect.size.width - 12.f);
             autoLabel->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
@@ -5240,7 +5556,7 @@ finally {
             auto* back = makeDrawNode();
             drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, panelTint(6), panelTint(18), 1.f);
             button->addChild(back);
-            if (auto* label = makeLabel("credits", false, SETTINGS_BUTTON_SCALE, softTextColor())) {
+            if (auto* label = makeLabel(tr("credits"), false, SETTINGS_BUTTON_SCALE, softTextColor())) {
                 label->setPosition(CCPoint(rect.size.width * 0.5f, rect.size.height * 0.5f));
                 fitLabelToWidth(label, rect.size.width - 10.f);
                 button->addChild(label);
@@ -5428,12 +5744,12 @@ finally {
             sheet->addChild(back, 1);
         }
 
-        if (auto* title = makeLabel("credits", true, 0.88f, accentColor())) {
+        if (auto* title = makeLabel(tr("credits"), true, 0.88f, accentColor())) {
             title->setAnchorPoint(CCPoint(0.f, 0.5f));
             title->setPosition(CCPoint(22.f, height - 38.f));
             sheet->addChild(title, 2);
         }
-        if (auto* subtitle = makeLabel("afterflow - who put it together", false, 0.44f, faintTextColor())) {
+        if (auto* subtitle = makeLabel(tr("afterflow - who put it together"), false, 0.44f, faintTextColor())) {
             subtitle->setAnchorPoint(CCPoint(0.f, 0.5f));
             subtitle->setPosition(CCPoint(22.f, height - 64.f));
             sheet->addChild(subtitle, 2);
@@ -5459,10 +5775,10 @@ finally {
             char const* role;
         };
         CreditRow const rows[4] = {
-            { "fl", "flsyze", "creator of afterflow + original ui" },
-            { "br", "bare", "the liquid glass style - port of the community fork" },
-            { "sa", "Sir Abraham Creakstopher the second", "baller.w21 - mobile support and a ton of stuff" },
-            { "lg", "Legion", "nyxx6_1 - a ton of ideas" },
+            { "fl", "flsyze", tr("creator of afterflow + original ui").c_str() },
+            { "br", "bare", tr("the liquid glass style - port of the community fork").c_str() },
+            { "sa", "Sir Abraham Creakstopher the second", tr("baller.w21 - mobile support and a ton of stuff").c_str() },
+            { "lg", "Legion", tr("nyxx6_1 - a ton of ideas").c_str() },
         };
         float const rowX = 20.f;
         float const rowW = width - 40.f;
@@ -5570,14 +5886,14 @@ finally {
             sheet->addChild(back, 1);
         }
 
-        m_logViewTitleLabel = makeLabel("activity log", true, 0.82f, accentColor());
+        m_logViewTitleLabel = makeLabel(tr("activity log"), true, 0.82f, accentColor());
         if (m_logViewTitleLabel) {
             m_logViewTitleLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
             m_logViewTitleLabel->setPosition(CCPoint(24.f, height - 32.f));
             sheet->addChild(m_logViewTitleLabel, 2);
         }
 
-        m_logViewCountLabel = makeLabel("0 events", false, 0.52f, faintTextColor());
+        m_logViewCountLabel = makeLabel(fmt::format("0 {}", eventUnit(0)), false, 0.52f, faintTextColor());
         if (m_logViewCountLabel) {
             m_logViewCountLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
             m_logViewCountLabel->setPosition(CCPoint(width - 60.f, height - 32.f));
@@ -5610,7 +5926,7 @@ finally {
             m_logViewLines[row] = line;
         }
 
-        if (auto* hint = makeLabel("drag or scroll to move - tap the list to jump back to latest", false, 0.4f, faintTextColor())) {
+        if (auto* hint = makeLabel(tr("drag or scroll to move - tap the list to jump back to latest"), false, 0.4f, faintTextColor())) {
             hint->setAnchorPoint(CCPoint(0.5f, 0.5f));
             hint->setPosition(CCPoint(width * 0.5f, 12.f));
             fitLabelToWidth(hint, width - 40.f);
@@ -5689,7 +6005,7 @@ finally {
         if (m_pageTitleLabel) {
             // the title of the card always reads the page that is open, and it stays inside
             // the width of the highlight pill above so the two never fight for attention
-            m_pageTitleLabel->setString(tabName(m_activeTab));
+            m_pageTitleLabel->setString(tabName(m_activeTab).c_str());
             // start from the plain size every time, so switching to a shorter page name does
             // not leave the title at the size the previous (longer) name needed
             m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale());
@@ -5798,15 +6114,19 @@ finally {
             m_stageNameLabel->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
         }
         if (m_stageDescriptionLabel) {
+            int allTicks = state.ticksAllModes;
+            int waveTicks = state.ticksWaveMode;
+            auto allUnit = tickUnit(allTicks);
+            auto waveUnit = tickUnit(waveTicks);
             auto description = state.isEnabled
-                ? fmt::format("{} ticks all  /  {} ticks wave", state.ticksAllModes, state.ticksWaveMode)
-                : std::string("raw input / stage disabled");
+                ? trFormat(tr("{0} {1} all  /  {2} {3} wave"), allTicks, allUnit, waveTicks, waveUnit)
+                : tr("raw input / stage disabled");
             m_stageDescriptionLabel->setString(description.c_str());
             m_stageDescriptionLabel->setColor(state.isEnabled ? softTextColor() : warningColor());
         }
 
         if (m_statusLabel) {
-            m_statusLabel->setString(state.isEnabled ? "buffer on" : "buffer off");
+            m_statusLabel->setString(tr(state.isEnabled ? "buffer on" : "buffer off").c_str());
             m_statusLabel->setColor(state.isEnabled ? (lightSurface() ? softTextColor() : secondaryColor()) : warningColor());
 
             float labelWidth = m_statusLabel->getContentSize().width * m_statusLabel->getScale();
@@ -6056,7 +6376,8 @@ finally {
                 m_stageTimingLabels[2]->setColor(overSafeTicks ? warningColor() : faintTextColor());
                 if (g_stageKeyCapture) {
                     m_stageTimingLabels[2]->setColor(accentColor());
-                    m_stageTimingLabels[2]->setString("waiting for key press...  esc cancels, backspace clears");
+                    auto const waiting = tr("waiting for key press...  esc cancels, backspace clears");
+                    m_stageTimingLabels[2]->setString(waiting.c_str());
                 }
                 else if (!state.isEnabled) {
                     m_stageTimingLabels[2]->setString("raw input, nothing is buffered");
@@ -6068,10 +6389,12 @@ finally {
                     m_stageTimingLabels[2]->setString(fmt::format("tune each delay with -5 / -1 / +1 / +5, up to {} ticks", CUSTOM_TICKS_MAX).c_str());
                 }
                 else if (canAddCustom) {
-                    m_stageTimingLabels[2]->setString("tap + custom to make an editable copy of this stage");
+                    auto const editable = tr("tap + custom to make an editable copy of this stage");
+                    m_stageTimingLabels[2]->setString(editable.c_str());
                 }
                 else {
-                    m_stageTimingLabels[2]->setString("custom stage limit reached");
+                    auto const limitReached = tr("custom stage limit reached");
+                    m_stageTimingLabels[2]->setString(limitReached.c_str());
                 }
                 m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale());
                 float const hintRight = isMobileHost() ? CONTENT_RIGHT - 22.f : stageKeyRect().getMinX() - 12.f;
@@ -6107,7 +6430,7 @@ finally {
 
         if (m_activityCountLabel) {
             m_activityCountLabel->setScale(0.62f * getUIFontScale());
-            auto entryWord = logs.size() == 1 ? "event" : "events";
+            auto entryWord = eventUnit(static_cast<int>(logs.size()));
             std::string countText = fmt::format("/ {} {}", logs.size(), entryWord);
             if (paneScroll > 0) {
                 countText += fmt::format(" - back {}", paneScroll);
@@ -6161,7 +6484,7 @@ finally {
                 line->setColor(faintTextColor());
             }
             if (m_logViewCountLabel) {
-                auto entryWord = logs.size() == 1 ? "event" : "events";
+                auto entryWord = eventUnit(static_cast<int>(logs.size()));
                 std::string countText = fmt::format("{} {}", logs.size(), entryWord);
                 if (viewScroll > 0) {
                     countText += fmt::format(" - back {}", viewScroll);
@@ -6183,7 +6506,7 @@ finally {
         bool const glowOn = getUIGlow();
         bool const glassOn = getUIGlass();
         if (m_settingsValueLabels[0]) {
-            m_settingsValueLabels[0]->setString(glowOn ? "on" : "off");
+            m_settingsValueLabels[0]->setString(tr(glowOn ? "on" : "off").c_str());
             m_settingsValueLabels[0]->setColor(glowOn ? accentColor() : faintTextColor());
         }
         if (m_settingsValueLabels[1]) {
@@ -6196,8 +6519,12 @@ finally {
             m_settingsValueLabels[2]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[3]) {
-            m_settingsValueLabels[3]->setString(glassOn ? "glass" : "classic");
+            m_settingsValueLabels[3]->setString(tr(glassOn ? "glass" : "classic").c_str());
             m_settingsValueLabels[3]->setColor(glassOn ? accentColor() : faintTextColor());
+        }
+        if (m_settingsValueLabels[4]) {
+            m_settingsValueLabels[4]->setString(tr(uiLanguageName(uiLanguage())).c_str());
+            m_settingsValueLabels[4]->setColor(accentColor());
         }
         if (m_themeValueLabel) {
             ccColor3B const primary = getUIPrimaryColor();
@@ -6209,7 +6536,7 @@ finally {
                     break;
                 }
             }
-            m_themeValueLabel->setString(themeName);
+            m_themeValueLabel->setString(tr(themeName).c_str());
             m_themeValueLabel->setColor(themeName[0] ? accentColor() : faintTextColor());
         }
 
@@ -6217,7 +6544,8 @@ finally {
         for (int index = 0; index < MODE_TICK_COUNT; ++index) {
             int const ticks = modeTicksAt(index);
             if (m_modeTickValueLabels[index]) {
-                m_modeTickValueLabels[index]->setString(ticks > 0 ? fmt::format("{}t", ticks).c_str() : "auto");
+                auto const autoText = tr("auto");
+                m_modeTickValueLabels[index]->setString(ticks > 0 ? fmt::format("{}t", ticks).c_str() : autoText.c_str());
                 m_modeTickValueLabels[index]->setColor(ticks > 0 ? onSurfaceStrong() : faintTextColor());
             }
             if (auto* icon = m_modeTickIcons[index]) {
@@ -7037,9 +7365,9 @@ finally {
 
         CCPoint const zero(0.f, 0.f);
         if (!isLast) {
-            makeDeckButton(m_tutCard, tutorialSkipRect(zero), "skip", false, false, 0.62f);
+            makeDeckButton(m_tutCard, tutorialSkipRect(zero), tr("skip"), false, false, 0.62f);
         }
-        makeDeckButton(m_tutCard, tutorialNextRect(zero), isLast ? "done" : (isFirst ? "go" : "next"), true, false, 0.62f);
+        makeDeckButton(m_tutCard, tutorialNextRect(zero), tr(isLast ? "done" : (isFirst ? "go" : "next")), true, false, 0.62f);
     }
 
     void AfterflowOverlay::beginTutorialMotion(TutorialStep const& step) {
@@ -7262,10 +7590,10 @@ finally {
             if (!label) {
                 continue;
             }
-            char const* name = tabName(m_tabOrder[slot]);
+            auto name = tabName(m_tabOrder[slot]);
             char const* shown = label->getString();
             if (!shown || std::string(shown) != name) {
-                label->setString(name);
+                label->setString(name.c_str());
             }
             bool const isActive = slot == activeSlot;
             label->stopAllActions();
@@ -7700,6 +8028,11 @@ finally {
                 if (glassOn) {
                     glass::captureBackdrop(this);
                 }
+                rebuildDeck();
+            }
+            else if (cell == 4) {
+                int const next = (uiLanguage() + 1) % LANG_COUNT;
+                Mod::get()->setSettingValue<std::string>("ui-language", uiLanguageName(next));
                 rebuildDeck();
             }
             return;
@@ -9716,6 +10049,13 @@ $on_mod(Loaded) {
             overlay->rebuildDeck();
         }
     });
+    // the whole deck is built with the strings of the active language, and the labels also
+    // switch font, so a language change needs a full rebuild
+    static auto languageListener = listenForSettingChanges<std::string>("ui-language", [](std::string const&) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->rebuildDeck();
+        }
+    });
     static auto fontScaleListener = listenForSettingChanges<double>("ui-font-scale", [](double) {
         if (auto* overlay = activeAfterflowOverlay()) {
             overlay->rebuildDeck();
@@ -9734,6 +10074,7 @@ $on_mod(Loaded) {
     (void)primaryColorListener;
     (void)secondaryColorListener;
     (void)panelScaleListener;
+    (void)languageListener;
     (void)fontScaleListener;
     (void)glassListener;
     say("starting mode: {}", stageBanner());
