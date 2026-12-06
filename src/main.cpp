@@ -2550,6 +2550,10 @@ finally {
 
     constexpr int TAB_COUNT = 4;
     constexpr float TAB_LABEL_Y = 388.f;
+    // the tab names are the loudest text in the deck, so they set its size: the layout pass
+    // used to pin them at scale 1, which both blew them up and made them ignore the font
+    // scale setting entirely
+    constexpr float TAB_LABEL_SCALE = 0.44f;
     constexpr float TAB_UNDERLINE_Y = 366.f;
     constexpr float TAB_HIT_HEIGHT = 36.f;
     constexpr float TAB_SLOT_WIDTH = CONTENT_WIDTH / static_cast<float>(TAB_COUNT);
@@ -2568,7 +2572,7 @@ finally {
     constexpr float LOG_HEADER_Y = 320.f;
     constexpr float SETTINGS_HEADER_Y = 330.f;
     // the title of a page is a caption, not a heading: the tab bar already shows the word
-    constexpr float PAGE_TITLE_SCALE = 0.2f;
+    constexpr float PAGE_TITLE_SCALE = 0.18f;
     constexpr float LOG_DIVIDER_Y = 302.f;
     constexpr float LOG_LINE_START_Y = 282.f;
     constexpr float LOG_LINE_STEP = 44.f;
@@ -4844,7 +4848,7 @@ finally {
         m_deck->addChild(m_tabBar, 2);
         for (int tabSlot = 0; tabSlot < TAB_COUNT; ++tabSlot) {
             auto slot = tabSlotRect(tabSlot);
-            if (auto* tabLabel = makeLabel(tabName(m_tabOrder[tabSlot]), true, 0.66f, faintTextColor())) {
+            if (auto* tabLabel = makeLabel(tabName(m_tabOrder[tabSlot]), true, TAB_LABEL_SCALE, faintTextColor())) {
                 tabLabel->setAnchorPoint(CCPoint(0.5f, 0.5f));
                 tabLabel->setPosition(CCPoint(slot.getMidX(), TAB_LABEL_Y));
                 m_deck->addChild(tabLabel, 3);
@@ -7268,7 +7272,9 @@ finally {
             label->setPosition(CCPoint(tabSlotRect(slot).getMidX(), TAB_LABEL_Y));
             label->setColor(isActive ? accentColor() : faintTextColor());
             label->setOpacity(isActive ? 255 : 185);
-            label->setScale(1.f);
+            // this ran after the label was built and threw the font scale away, which is why
+            // the tab row never got smaller with the rest of the ui
+            label->setScale(TAB_LABEL_SCALE * getUIFontScale());
         }
     }
 
