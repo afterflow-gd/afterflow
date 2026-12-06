@@ -803,17 +803,27 @@ namespace {
         return Mod::get()->getSettingValue<bool>("ui-glass");
     }
 
+    // the panel and the font can be scaled between these two bounds
+    constexpr float PANEL_SCALE_MIN = 0.4f;
+    constexpr float PANEL_SCALE_MAX = 1.2f;
+    constexpr float FONT_SCALE_MIN = 0.8f;
+    constexpr float FONT_SCALE_MAX = 1.2f;
+
     float getUIPanelScale() {
-        return static_cast<float>(Mod::get()->getSettingValue<double>("ui-panel-scale"));
+        float const value = static_cast<float>(Mod::get()->getSettingValue<double>("ui-panel-scale"));
+        return std::clamp(value, PANEL_SCALE_MIN, PANEL_SCALE_MAX);
     }
 
-    constexpr float FONT_SCALE_BOOST = 1.0f;
+    // the base label sizes are written for the default font setting, so the setting itself
+    // is boosted to keep the type the same size it always was
+    constexpr float FONT_SCALE_BOOST = 1.25f;
     // phones fit the whole deck into a much smaller space, so the type gets a little size back
-    constexpr float MOBILE_FONT_BOOST = 1.09f;
+    constexpr float MOBILE_FONT_BOOST = 0.93f;
 
     float getUIFontScale() {
         float boost = FONT_SCALE_BOOST * (isMobileHost() ? MOBILE_FONT_BOOST : 1.f);
-        return static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")) * boost;
+        float const value = static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale"));
+        return std::clamp(value, FONT_SCALE_MIN, FONT_SCALE_MAX) * boost;
     }
 
     std::filesystem::path macTerminalCommandPath() {
@@ -2562,7 +2572,7 @@ finally {
     constexpr float LOG_LINE_STEP = 44.f;
     constexpr int LOG_LINE_COUNT = 5;
 
-    constexpr float STAGE_NAME_Y = 314.f;
+    constexpr float STAGE_NAME_Y = 300.f;
     constexpr float STAGE_META_Y = 274.f;
 
     constexpr float STAGE_TRACK_X = CONTENT_X + 20.f;
@@ -2594,7 +2604,7 @@ finally {
     constexpr float TICK_LABEL_MAX_WIDTH = 92.f;
 
     constexpr float COPY_X = CONTENT_RIGHT - 20.f - 74.f;
-    constexpr float COPY_Y = LOG_HEADER_Y - 16.f;
+    constexpr float COPY_Y = SETTINGS_HEADER_Y - 16.f;
     constexpr float COPY_WIDTH = 74.f;
     constexpr float COPY_HEIGHT = 32.f;
 
@@ -2631,7 +2641,7 @@ finally {
     constexpr float SETTINGS_DIVIDER_BOTTOM = 142.f;
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
-    constexpr float CREDITS_CARD_HEIGHT = 318.f;
+    constexpr float CREDITS_CARD_HEIGHT = 380.f;
     constexpr float SETTINGS_ROW_Y[2] = { 236.f, 180.f };
     constexpr int SETTINGS_CELL_COUNT = 4;
     constexpr float SETTINGS_CELL_GAP = 10.f;
@@ -2742,6 +2752,21 @@ finally {
 
     ccColor3B accentColor() {
         return getUIPrimaryColor();
+    }
+
+    // The logo ships as a lavender mark. The purple themes sit right on that color, so
+    // tinting the mark with their accent would flatten it: they keep the stock logo art.
+    bool themeKeepsStockLogo() {
+        ccColor3B const primary = getUIPrimaryColor();
+        for (auto const& theme : THEMES) {
+            ccColor3B const candidate = hexColor(theme.primary);
+            if (candidate.r != primary.r || candidate.g != primary.g || candidate.b != primary.b) {
+                continue;
+            }
+            std::string const name(theme.name);
+            return name == "violet" || name == "purple" || name == "grape" || name == "classic";
+        }
+        return false;
     }
 
     ccColor3B secondaryColor() {
@@ -2962,7 +2987,20 @@ finally {
         void draw() override {
             // the custom tint shader does not link on every driver, so recolor through the
             // sprite's own vertex colour instead: same result, no shader needed
-            setColor(accentColor());
+            if (themeKeepsStockLogo()) {
+                // white keeps the stock art of the logo
+                setColor(ccColor3B(255, 255, 255));
+                if (m_pShaderProgram && m_tintLocation >= 0) {
+                    // the shader paints the mark with its own tint uniform, so it needs the
+                    // stock color as well
+                    GLfloat stock[3] = { 1.f, 1.f, 1.f };
+                    m_pShaderProgram->use();
+                    m_pShaderProgram->setUniformLocationWith3fv(m_tintLocation, stock, 1);
+                }
+            }
+            else {
+                setColor(accentColor());
+            }
             CCSprite::draw();
         }
 
@@ -3635,7 +3673,15 @@ finally {
         // the shader samples the level, so a control would show the level through it. Push its
         // backdrop onto the panel surface instead: it stays glass, it just frosts the panel.
         shape.floor = floorAmount >= 0.f ? std::clamp(floorAmount, 0.f, 1.f) : (control ? 0.88f : 0.f);
-        shape.tint = { fill.r, fill.g, fill.b, std::clamp(fill.a * (control ? 1.35f : 1.1f), 0.03f, 0.94f) };
+        // the glass carries the theme accent, so every theme reads differently in glass mode
+        ccColor3B const accent = accentColor();
+        float const accentMix = 0.28f;
+        shape.tint = {
+            (fill.r + (accent.r - fill.r) * accentMix) / 255.f,
+            (fill.g + (accent.g - fill.g) * accentMix) / 255.f,
+            (fill.b + (accent.b - fill.b) * accentMix) / 255.f,
+            std::clamp(fill.a * (control ? 1.35f : 1.1f), 0.03f, 0.94f)
+        };
         shape.rim = std::clamp(border.a * 0.9f + (control ? 0.08f : 0.f), 0.05f, 0.4f);
         shape.lift = control ? 0.03f : 0.f;
         glass::batchFor(node)->shapes.push_back(shape);
@@ -4491,6 +4537,7 @@ finally {
         CCLabelBMFont* m_customAddLabel = nullptr;
         CCLabelBMFont* m_customRemoveLabel = nullptr;
         CCLabelBMFont* m_settingsHeaderLabel = nullptr;
+        CCLabelBMFont* m_pageTitleLabel = nullptr;
         CCLabelBMFont* m_themeCaptionLabel = nullptr;
         CCLabelBMFont* m_themeValueLabel = nullptr;
         CCLabelBMFont* m_settingsNameLabels[SETTINGS_CELL_COUNT] = {};
@@ -4688,6 +4735,7 @@ finally {
         m_dismissButton = nullptr;
         m_terminalButton = nullptr;
         m_settingsHeaderLabel = nullptr;
+        m_pageTitleLabel = nullptr;
         m_settingsHintLabel = nullptr;
         m_settingsBar = nullptr;
         m_themeSwatches = nullptr;
@@ -4859,7 +4907,7 @@ finally {
             m_activityLines[index] = line;
         }
 
-        m_stageNameLabel = makeLabel("tight", true, 0.88f, onSurfaceStrong());
+        m_stageNameLabel = makeLabel("tight", true, 0.62f, onSurfaceStrong());
         m_stageNameLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_stageNameLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_NAME_Y));
         m_deck->addChild(m_stageNameLabel, 3);
@@ -4969,6 +5017,13 @@ finally {
         m_settingsHeaderLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
         m_settingsHeaderLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
         m_deck->addChild(m_settingsHeaderLabel, 3);
+
+        // every page carries the same title in the same spot, so the header of the card
+        // always reads the same way no matter which page is open
+        m_pageTitleLabel = makeLabel("log", true, 0.58f, faintTextColor());
+        m_pageTitleLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+        m_pageTitleLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
+        m_deck->addChild(m_pageTitleLabel, 3);
 
         m_settingsBar = makeDrawNode();
         m_deck->addChild(m_settingsBar, 1);
@@ -5214,7 +5269,7 @@ finally {
 
         // phones have far less usable width, so they get almost the whole safe area and a higher size cap
         bool const mobile = isMobileHost();
-        float const fitMargin = mobile ? 0.97f : 0.86f;
+        float const fitMargin = mobile ? 1.0f : 0.86f;
         float const comfortCap = mobile ? 1.f : 0.94f;
         float fitScale = std::min(fitMargin * safeArea.size.width / DECK_WIDTH, fitMargin * safeArea.size.height / DECK_HEIGHT);
         float comfortableScale = std::min(fitScale, comfortCap);
@@ -5290,9 +5345,10 @@ finally {
         m_deck->addChild(m_creditsLayer, 40);
 
         if (auto* shade = makeDrawNode()) {
+            // in glass mode the sheet keeps some of the frosted backdrop, so the shade stays light
             shade->drawRect(
                 CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT),
-                color4(4, 5, 8, 196),
+                color4(4, 5, 8, getUIGlass() ? 120 : 196),
                 0.f,
                 color4(0, 0, 0, 0)
             );
@@ -5316,14 +5372,27 @@ finally {
         }
 
         if (auto* back = makeDrawNode()) {
-            drawCurvedRect(
-                back,
-                CCRect(0.f, 0.f, width, height),
-                14.f,
-                color4(getUISurfaceColor(), 252),
-                color4(accentColor(), 96),
-                1.f
-            );
+            if (getUIGlass()) {
+                // the credits sheet is glass as well, so the deck stays visible through it
+                drawCurvedRect(
+                    back,
+                    CCRect(0.f, 0.f, width, height),
+                    14.f,
+                    color4(getUISurfaceColor(), lightSurface() ? 228 : 210),
+                    color4(accentColor(), 96),
+                    1.f
+                );
+            }
+            else {
+                drawCurvedRect(
+                    back,
+                    CCRect(0.f, 0.f, width, height),
+                    14.f,
+                    color4(getUISurfaceColor(), 252),
+                    color4(accentColor(), 96),
+                    1.f
+                );
+            }
             back->drawSegment(
                 CCPoint(20.f, height - 92.f),
                 CCPoint(width - 20.f, height - 92.f),
@@ -5363,8 +5432,9 @@ finally {
             char const* name;
             char const* role;
         };
-        CreditRow const rows[3] = {
-            { "sv", "sevend", "creator of afterflow + original ui" },
+        CreditRow const rows[4] = {
+            { "fl", "flsyze", "creator of afterflow + original ui" },
+            { "br", "bare", "the liquid glass style - port of the community fork" },
             { "sa", "Sir Abraham Creakstopher the second", "baller.w21 - mobile support and a ton of stuff" },
             { "lg", "Legion", "nyxx6_1 - a ton of ideas" },
         };
@@ -5373,8 +5443,8 @@ finally {
         float const rowH = 54.f;
         float const rowGap = 8.f;
         float const rowBottom = 24.f;
-        for (int index = 0; index < 3; ++index) {
-            float const y = rowBottom + static_cast<float>(2 - index) * (rowH + rowGap);
+        for (int index = 0; index < 4; ++index) {
+            float const y = rowBottom + static_cast<float>(3 - index) * (rowH + rowGap);
             CCRect const rect(rowX, y, rowW, rowH);
             auto* rowBack = makeDrawNode();
             if (!rowBack) {
@@ -5590,6 +5660,11 @@ finally {
             }
         }
         m_lastAppliedTab = m_activeTab;
+        if (m_pageTitleLabel) {
+            // the title of the card always reads the page that is open, the same way the
+            // tab bar names it
+            m_pageTitleLabel->setString(tabName(m_activeTab));
+        }
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
 
         if (m_modeTicksBar) { m_modeTicksBar->setVisible(true); }
@@ -5603,6 +5678,7 @@ finally {
         }
         if (m_modeTicksHeaderLabel) {
             m_modeTicksHeaderLabel->setString("ticks per mode");
+            m_modeTicksHeaderLabel->setVisible(false);
         }
         if (m_modeTicksHintLabel) {
             m_modeTicksHintLabel->setString("top row -5 / +5, bottom row - / +, tap the tile for auto");
@@ -5611,8 +5687,15 @@ finally {
         bool const showStage = m_activeTab == 1;
         bool const showSettings = m_activeTab == 2;
 
-        if (m_activityLabel) { m_activityLabel->setVisible(showLog); }
-        if (m_activityCountLabel) { m_activityCountLabel->setVisible(showLog); }
+        if (m_activityLabel) { m_activityLabel->setVisible(false); }
+        if (m_activityCountLabel) {
+            m_activityCountLabel->setVisible(showLog);
+            if (showLog && m_pageTitleLabel) {
+                // the counter sits right next to the page title
+                float const titleWidth = m_pageTitleLabel->getContentSize().width * m_pageTitleLabel->getScale();
+                m_activityCountLabel->setPosition(CCPoint(LOG_X + 22.f + titleWidth + 10.f, SETTINGS_HEADER_Y));
+            }
+        }
         for (int i = 0; i < static_cast<int>(sizeof(m_activityLines) / sizeof(m_activityLines[0])); ++i) {
             if (m_activityLines[i]) { m_activityLines[i]->setVisible(showLog); }
         }
@@ -5643,7 +5726,7 @@ finally {
         if (m_stageBackButton) { m_stageBackButton->setVisible(false); }
         if (m_stageForwardButton) { m_stageForwardButton->setVisible(false); }
 
-        if (m_settingsHeaderLabel) { m_settingsHeaderLabel->setVisible(showSettings); }
+        if (m_settingsHeaderLabel) { m_settingsHeaderLabel->setVisible(false); }
         if (m_settingsBar) { m_settingsBar->setVisible(showSettings); }
         if (m_themeSwatches) { m_themeSwatches->setVisible(showSettings); }
         if (m_settingsHintLabel) { m_settingsHintLabel->setVisible(showSettings); }
@@ -6078,7 +6161,8 @@ finally {
             m_settingsValueLabels[1]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[2]) {
-            m_settingsValueLabels[2]->setString(fmt::format("{}%", std::lround(getUIFontScale() * 100.f)).c_str());
+            m_settingsValueLabels[2]->setString(fmt::format("{}%", std::lround(std::clamp(
+                static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")), FONT_SCALE_MIN, FONT_SCALE_MAX) * 100.f)).c_str());
             m_settingsValueLabels[2]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[3]) {
@@ -7560,8 +7644,8 @@ finally {
                 int const cell = 1 + slot / 2;
                 bool const plus = (slot % 2) == 1;
                 char const* key = cell == 1 ? "ui-panel-scale" : "ui-font-scale";
-                double const low = cell == 1 ? 0.4 : 0.8;
-                double const high = 2.0;
+                double const low = cell == 1 ? PANEL_SCALE_MIN : FONT_SCALE_MIN;
+                double const high = cell == 1 ? PANEL_SCALE_MAX : FONT_SCALE_MAX;
                 double value = Mod::get()->getSettingValue<double>(key) + (plus ? 0.05 : -0.05);
                 value = std::round(std::clamp(value, low, high) * 100.0) / 100.0;
                 Mod::get()->setSettingValue<double>(key, value);

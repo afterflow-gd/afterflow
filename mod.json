@@ -269,16 +269,16 @@
       "description": "adjust the overall size of the control panel",
       "default": 0.7,
       "min": 0.4,
-      "max": 2.0,
+      "max": 1.2,
       "step": 0.05
     },
     "ui-font-scale": {
       "type": "float",
       "name": "font scale",
       "description": "adjust the text size in the control panel",
-      "default": 1.5,
+      "default": 1.2,
       "min": 0.8,
-      "max": 2.0,
+      "max": 1.2,
       "step": 0.05
     },
     "mobile-title": {
