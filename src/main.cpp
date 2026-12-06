@@ -815,13 +815,14 @@ namespace {
     }
 
     // the one multiplier behind every piece of text in the deck: each label is built at its
-    // own scale and then multiplied by this and by the font scale setting
-    constexpr float FONT_SCALE_BOOST = 1.0f;
+    // own scale and then multiplied by this and by the font scale setting. desktop and mobile
+    // are deliberately separate so fixing the size on one never moves the other
+    constexpr float DESKTOP_FONT_BOOST = 1.25f;
     // phones fit the whole deck into a much smaller space, so the type gets a little size back
     constexpr float MOBILE_FONT_BOOST = 0.93f;
 
     float getUIFontScale() {
-        float boost = FONT_SCALE_BOOST * (isMobileHost() ? MOBILE_FONT_BOOST : 1.f);
+        float const boost = isMobileHost() ? MOBILE_FONT_BOOST : DESKTOP_FONT_BOOST;
         float const value = static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale"));
         return std::clamp(value, FONT_SCALE_MIN, FONT_SCALE_MAX) * boost;
     }
@@ -3075,28 +3076,68 @@ finally {
         return lightSurface() ? color3(24, 25, 30) : color3(244, 245, 250);
     }
 
-    char const* displayFont() {
-        if (uiFontNeedsFallback()) {
-            return "chatFont.fnt";
-        }
+    char const* panelDisplayFont() {
         static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-display.fnt"_spr) ? "afterflow-display.fnt"_spr : "bigFont.fnt";
         return font;
     }
 
-    char const* bodyFont() {
-        if (uiFontNeedsFallback()) {
-            return "chatFont.fnt";
-        }
+    char const* panelBodyFont() {
         static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-body.fnt"_spr) ? "afterflow-body.fnt"_spr : "bigFont.fnt";
         return font;
     }
 
-    CCLabelBMFont* makeLabel(std::string const& text, bool isDisplay, float scale, ccColor3B color) {
-        auto* label = CCLabelBMFont::create(text.c_str(), isDisplay ? displayFont() : bodyFont());
+    // chatFont is the only font in the game that carries spanish accents, the full vietnamese
+    // diacritic set and cyrillic, so it is the fallback for every other language
+    char const* wideScriptFont() {
+        return "chatFont.fnt";
+    }
+
+    // chatFont is authored far smaller than the panel fonts (its line height is 17 against
+    // 51 and 82), so the same scale would draw tiny text: measure both once and hand back the
+    // factor that puts them on the same height
+    float fontProbeHeight(char const* font) {
+        auto* probe = CCLabelBMFont::create("Hxpg", font);
+        if (!probe) {
+            return 0.f;
+        }
+        float const height = probe->getContentSize().height;
+        return height;
+    }
+
+    float uiFontCompensation(bool isDisplay) {
+        if (!uiFontNeedsFallback()) {
+            return 1.f;
+        }
+        static float bodyRatio = 0.f;
+        static float displayRatio = 0.f;
+        float& cached = isDisplay ? displayRatio : bodyRatio;
+        if (cached <= 0.f) {
+            float const panel = fontProbeHeight(isDisplay ? panelDisplayFont() : panelBodyFont());
+            float const wide = fontProbeHeight(wideScriptFont());
+            cached = panel > 1.f && wide > 1.f ? panel / wide : (isDisplay ? 82.f / 17.f : 51.f / 17.f);
+        }
+        return cached;
+    }
+
+    char const* displayFont() {
+        return uiFontNeedsFallback() ? wideScriptFont() : panelDisplayFont();
+    }
+
+    char const* bodyFont() {
+        return uiFontNeedsFallback() ? wideScriptFont() : panelBodyFont();
+    }
+
+    // keepPanelFont is for text that is never translated - the brand wordmark - so it keeps
+    // the panel typeface and its metrics whatever language the panel is reading in
+    CCLabelBMFont* makeLabel(std::string const& text, bool isDisplay, float scale, ccColor3B color, bool keepPanelFont = false) {
+        char const* font = keepPanelFont
+            ? (isDisplay ? panelDisplayFont() : panelBodyFont())
+            : (isDisplay ? displayFont() : bodyFont());
+        auto* label = CCLabelBMFont::create(text.c_str(), font);
         if (!label) {
             return nullptr;
         }
-        label->setScale(scale * getUIFontScale());
+        label->setScale(scale * getUIFontScale() * (keepPanelFont ? 1.f : uiFontCompensation(isDisplay)));
         label->setColor(color);
         if (auto* texture = label->getTexture()) {
             texture->setAntiAliasTexParameters();
@@ -3331,7 +3372,7 @@ finally {
                 letter = mixColor(letter, onSurfaceStrong(), 0.6f);
             }
             std::string const glyph(1, text[static_cast<size_t>(index)]);
-            auto* main = makeLabel(glyph, true, scale, letter);
+            auto* main = makeLabel(glyph, true, scale, letter, true);
             if (!main) {
                 continue;
             }
@@ -6008,7 +6049,7 @@ finally {
             m_pageTitleLabel->setString(tabName(m_activeTab).c_str());
             // start from the plain size every time, so switching to a shorter page name does
             // not leave the title at the size the previous (longer) name needed
-            m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale());
+            m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale() * uiFontCompensation(true));
             fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
         }
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
@@ -6279,7 +6320,7 @@ finally {
                 );
                 if (m_tickValueLabels[row]) {
                     int ticks = row == 0 ? shownAll : shownWave;
-                    m_tickValueLabels[row]->setScale(0.62f * getUIFontScale());
+                    m_tickValueLabels[row]->setScale(0.62f * getUIFontScale() * uiFontCompensation(true));
                     m_tickValueLabels[row]->setString(state.isEnabled ? fmt::format("{}t", ticks).c_str() : "off");
                     m_tickValueLabels[row]->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
                     fitLabelToWidth(m_tickValueLabels[row], TICK_VALUE_W - 10.f);
@@ -6365,7 +6406,7 @@ finally {
             }
             if (m_stageKeyLabel) {
                 m_stageKeyLabel->setVisible(showStageTab && !isMobileHost());
-                m_stageKeyLabel->setScale(0.58f * getUIFontScale());
+                m_stageKeyLabel->setScale(0.58f * getUIFontScale() * uiFontCompensation(false));
                 m_stageKeyLabel->setString(fmt::format("key {}", stageKeyText(state.stageIndex)).c_str());
                 fitLabelToWidth(m_stageKeyLabel, stageKeyRect().size.width - 16.f);
             }
@@ -6396,7 +6437,7 @@ finally {
                     auto const limitReached = tr("custom stage limit reached");
                     m_stageTimingLabels[2]->setString(limitReached.c_str());
                 }
-                m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale());
+                m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale() * uiFontCompensation(false));
                 float const hintRight = isMobileHost() ? CONTENT_RIGHT - 22.f : stageKeyRect().getMinX() - 12.f;
                 fitLabelToWidth(m_stageTimingLabels[2], hintRight - (LOG_X + 22.f));
             }
@@ -6429,7 +6470,7 @@ finally {
         int const viewScroll = static_cast<int>(std::lround(m_logViewScroll));
 
         if (m_activityCountLabel) {
-            m_activityCountLabel->setScale(0.62f * getUIFontScale());
+            m_activityCountLabel->setScale(0.62f * getUIFontScale() * uiFontCompensation(false));
             auto entryWord = eventUnit(static_cast<int>(logs.size()));
             std::string countText = fmt::format("/ {} {}", logs.size(), entryWord);
             if (paneScroll > 0) {
@@ -6469,7 +6510,7 @@ finally {
             );
         }
 
-        renderLogRows(m_activityLines, LOG_LINE_COUNT, logs, paneScroll, LOG_WIDTH - 130.f, 0.96f * getUIFontScale(), true);
+        renderLogRows(m_activityLines, LOG_LINE_COUNT, logs, paneScroll, LOG_WIDTH - 130.f, 0.96f * getUIFontScale() * uiFontCompensation(false), true);
         if (logs.empty() && m_activityLines[0]) {
             auto* line = m_activityLines[0];
             fitLogLine(line, "> no activity yet / inputs will appear here", LOG_WIDTH - 130.f);
@@ -6477,7 +6518,7 @@ finally {
         }
 
         if (m_logLayer) {
-            renderLogRows(m_logViewLines, LOG_VIEW_LINE_COUNT, logs, viewScroll, LOG_VIEW_CARD_WIDTH - 70.f, LOG_VIEW_LINE_SCALE * getUIFontScale(), true);
+            renderLogRows(m_logViewLines, LOG_VIEW_LINE_COUNT, logs, viewScroll, LOG_VIEW_CARD_WIDTH - 70.f, LOG_VIEW_LINE_SCALE * getUIFontScale() * uiFontCompensation(false), true);
             if (logs.empty() && m_logViewLines[0]) {
                 auto* line = m_logViewLines[0];
                 fitLogLine(line, "> no activity yet / inputs will appear here", LOG_VIEW_CARD_WIDTH - 70.f);
@@ -7602,7 +7643,7 @@ finally {
             label->setOpacity(isActive ? 255 : 185);
             // this ran after the label was built and threw the font scale away, which is why
             // the tab row never got smaller with the rest of the ui
-            label->setScale(TAB_LABEL_SCALE * getUIFontScale());
+            label->setScale(TAB_LABEL_SCALE * getUIFontScale() * uiFontCompensation(true));
         }
     }
 

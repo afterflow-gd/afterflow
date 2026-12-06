@@ -264,16 +264,10 @@
       "default": true
     },
     "ui-language": {
-      "type": "enum",
+      "type": "string",
       "name": "language",
-      "description": "language of the panel text (switch it live from the lang cell in the settings tab)",
-      "default": "english",
-      "values": [
-        "english",
-        "spanish",
-        "vietnamese",
-        "russian"
-      ]
+      "description": "language of the panel text: english, spanish, vietnamese or russian (switch it live from the lang cell in the settings tab)",
+      "default": "english"
     },
     "ui-panel-scale": {
       "type": "float",
