@@ -27,6 +27,7 @@
 #include <Geode/modify/RingObject.hpp>
 #include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <algorithm>
+#include "afterflow-wide-font.hpp"
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -920,6 +921,8 @@ namespace {
             { "{0} {1} all  /  {2} {3} wave", "{0} {1} todos  /  {2} {3} onda", "{0} {1} mọi chế độ  /  {2} {3} sóng", "{0} {1} на всё  /  {2} {3} на волну" },
             // modes page
             { "ticks per mode", "ticks por modo", "tick mỗi chế độ", "тиков на режим" },
+            { "warning: over {0} ticks may lag or work worse than {1}", "aviso: mas de {0} ticks puede ir lento o funcionar peor que {1}", "cảnh báo: hơn {0} tick có thể giật hoặc tệ hơn {1}", "внимание: больше {0} тиков может тормозить или работать хуже, чем {1}" },
+            { "tune each delay with -5 / -1 / +1 / +5, up to {0} ticks", "ajusta cada retardo con -5 / -1 / +1 / +5, hasta {0} ticks", "chỉnh mỗi độ trễ bằng -5 / -1 / +1 / +5, tối đa {0} tick", "настраивай задержку клавишами -5 / -1 / +1 / +5, до {0} тиков" },
             { "top row -5 / +5, bottom row - / +, tap the tile for auto", "fila superior -5 / +5, inferior - / +, toca el bloque para automático", "hàng trên -5 / +5, hàng dưới - / +, chạm ô để tự động", "верхний ряд -5 / +5, нижний - / +, нажмите плитку для авто" },
             { "auto", "auto", "tự động", "авто" },
             { "all auto", "todo auto", "tất cả tự động", "всё авто" },
@@ -1068,6 +1071,69 @@ namespace {
     // that covers all of them - otherwise those letters simply do not draw
     bool uiFontNeedsFallback() {
         return uiLanguage() != LANG_EN;
+    }
+
+    // cocos' bitmap font glyph table is indexed by codepoint and stops well below cyrillic, so
+    // afterflow-wide.fnt re-declares the glyphs the panel needs above that cap at free ids below
+    // it - and text drawn with that font has to be re-encoded through the same table. the pairs
+    // come from tools/gen-wide-font.py and are sorted, so this is a binary search.
+    unsigned int remapForWideFont(unsigned int codepoint) {
+        auto const* begin = afterflow::WIDE_FONT_SLOTS;
+        auto const* end = begin + sizeof(afterflow::WIDE_FONT_SLOTS) / sizeof(afterflow::WIDE_FONT_SLOTS[0]);
+        auto const found = std::lower_bound(
+            begin, end, codepoint,
+            [](afterflow::WideFontSlot const& slot, unsigned int value) { return slot.from < value; }
+        );
+        return found != end && found->from == codepoint ? found->to : codepoint;
+    }
+
+    void appendCodepointAsUtf8(std::string& out, unsigned int codepoint) {
+        if (codepoint < 0x80) {
+            out += static_cast<char>(codepoint);
+        } else if (codepoint < 0x800) {
+            out += static_cast<char>(0xC0 | (codepoint >> 6));
+            out += static_cast<char>(0x80 | (codepoint & 0x3F));
+        } else {
+            out += static_cast<char>(0xE0 | (codepoint >> 12));
+            out += static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (codepoint & 0x3F));
+        }
+    }
+
+    // the last step before any text reaches a panel label: english hands it back untouched
+    std::string uiText(std::string const& text) {
+        if (!uiFontNeedsFallback()) {
+            return text;
+        }
+        std::string out;
+        out.reserve(text.size());
+        size_t index = 0;
+        while (index < text.size()) {
+            unsigned char const lead = static_cast<unsigned char>(text[index]);
+            unsigned int codepoint = lead;
+            size_t width = 1;
+            if (lead >= 0xF0) {
+                codepoint = lead & 0x07u;
+                width = 4;
+            } else if (lead >= 0xE0) {
+                codepoint = lead & 0x0Fu;
+                width = 3;
+            } else if (lead >= 0xC0) {
+                codepoint = lead & 0x1Fu;
+                width = 2;
+            }
+            if (index + width > text.size()) {
+                appendCodepointAsUtf8(out, lead);
+                ++index;
+                continue;
+            }
+            for (size_t extra = 1; extra < width; ++extra) {
+                codepoint = (codepoint << 6) | (static_cast<unsigned char>(text[index + extra]) & 0x3Fu);
+            }
+            appendCodepointAsUtf8(out, remapForWideFont(codepoint));
+            index += width;
+        }
+        return out;
     }
 
 
@@ -1967,7 +2033,7 @@ finally {
 
     void setUpdateOverlayText(std::string const& text) {
         if (updateOverlay.statusLabel) {
-            updateOverlay.statusLabel->setString(text.c_str());
+            updateOverlay.statusLabel->setString(uiText(text).c_str());
         }
     }
 
@@ -2167,7 +2233,7 @@ finally {
                     setUpdateOverlayText("Update complete! Restarting in 3 seconds...");
                     if (updateOverlay.hintLabel) {
                         auto const reopen = tr("the game will reopen");
-                        updateOverlay.hintLabel->setString(reopen.c_str());
+                        updateOverlay.hintLabel->setString(uiText(reopen).c_str());
                     }
                     if (updateOverlay.layer) {
                         updateOverlay.layer->runAction(CCSequence::create(
@@ -2818,7 +2884,7 @@ finally {
     constexpr float LOG_HEADER_Y = 320.f;
     constexpr float SETTINGS_HEADER_Y = 330.f;
     // the title of a page is a caption, not a heading: the tab bar already shows the word
-    constexpr float PAGE_TITLE_SCALE = 0.18f;
+    constexpr float PAGE_TITLE_SCALE = 0.42f;
     constexpr float LOG_DIVIDER_Y = 302.f;
     constexpr float LOG_LINE_START_Y = 282.f;
     constexpr float LOG_LINE_STEP = 44.f;
@@ -2894,15 +2960,17 @@ finally {
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
     constexpr float CREDITS_CARD_HEIGHT = 380.f;
-    constexpr float SETTINGS_ROW_Y[2] = { 236.f, 180.f };
+    constexpr float SETTINGS_ROW_Y[3] = { 240.f, 192.f, 144.f };
     // the settings page is a list of small rows and the page title above it is a display
     // font, which is about 1.6x the body font per scale unit, so the rows have to sit well
     // under the title or the page reads as one block of equally loud text
-    constexpr float SETTINGS_NAME_SCALE = 0.32f;
-    constexpr float SETTINGS_VALUE_SCALE = 0.32f;
-    constexpr float SETTINGS_STEP_SCALE = 0.32f;
-    constexpr float SETTINGS_CAPTION_SCALE = 0.18f;
-    constexpr float SETTINGS_BUTTON_SCALE = 0.32f;
+    // the settings page is sized to sit with the rest of the deck: the stage names are 0.58, the
+    // buttons elsewhere are 0.62, so the rows and their values match those
+    constexpr float SETTINGS_NAME_SCALE = 0.58f;
+    constexpr float SETTINGS_VALUE_SCALE = 0.58f;
+    constexpr float SETTINGS_STEP_SCALE = 0.56f;
+    constexpr float SETTINGS_CAPTION_SCALE = 0.42f;
+    constexpr float SETTINGS_BUTTON_SCALE = 0.62f;
     constexpr int SETTINGS_CELL_COUNT = 5;
     constexpr float SETTINGS_CELL_GAP = 10.f;
     constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
@@ -3087,9 +3155,14 @@ finally {
     }
 
     // chatFont is the only font in the game that carries spanish accents, the full vietnamese
-    // diacritic set and cyrillic, so it is the fallback for every other language
+    // diacritic set and cyrillic, so it is the fallback for every other language - and
+    // afterflow-wide.fnt is that same atlas with the glyphs above cocos' codepoint cap moved to
+    // free ids below it, because without that move cyrillic never draws at all
     char const* wideScriptFont() {
-        return "chatFont.fnt";
+        static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-wide.fnt"_spr)
+            ? "afterflow-wide.fnt"_spr
+            : "chatFont.fnt";
+        return font;
     }
 
     // chatFont is authored far smaller than the panel fonts (its line height is 17 against
@@ -3133,7 +3206,7 @@ finally {
         char const* font = keepPanelFont
             ? (isDisplay ? panelDisplayFont() : panelBodyFont())
             : (isDisplay ? displayFont() : bodyFont());
-        auto* label = CCLabelBMFont::create(text.c_str(), font);
+        auto* label = CCLabelBMFont::create(uiText(text).c_str(), font);
         if (!label) {
             return nullptr;
         }
@@ -4169,21 +4242,17 @@ finally {
 
     CCRect settingsCellRect(int index) {
         float const innerWidth = CONTENT_WIDTH - 32.f;
-        // the top row carries three toggles (glow, style, language), the bottom row the two
-        // stepper cells (panel, font)
-        if (index == 0 || index == 3 || index == 4) {
-            int const column = index == 0 ? 0 : (index == 3 ? 1 : 2);
-            float const width = (innerWidth - SETTINGS_CELL_GAP * 2.f) / 3.f;
-            float const x = CONTENT_X + 16.f + static_cast<float>(column) * (width + SETTINGS_CELL_GAP);
-            return CCRect(x, SETTINGS_ROW_Y[0] - 22.f, width, 44.f);
+        float const half = SETTINGS_CELL_WIDTH;
+        float const left = CONTENT_X + 16.f;
+        // two columns and a full width cell under them: the toggles pair up, and `font` gets the
+        // whole row so its value and its steppers never have to fight for room
+        switch (index) {
+            case 0: return CCRect(left, SETTINGS_ROW_Y[0] - 22.f, half, 44.f);
+            case 3: return CCRect(left + half + SETTINGS_CELL_GAP, SETTINGS_ROW_Y[0] - 22.f, half, 44.f);
+            case 4: return CCRect(left, SETTINGS_ROW_Y[1] - 22.f, half, 44.f);
+            case 1: return CCRect(left + half + SETTINGS_CELL_GAP, SETTINGS_ROW_Y[1] - 22.f, half, 44.f);
+            default: return CCRect(left, SETTINGS_ROW_Y[2] - 22.f, innerWidth, 44.f);
         }
-        int const column = index - 1;
-        return CCRect(
-            CONTENT_X + 16.f + static_cast<float>(column) * (SETTINGS_CELL_WIDTH + SETTINGS_CELL_GAP),
-            SETTINGS_ROW_Y[1] - 22.f,
-            SETTINGS_CELL_WIDTH,
-            44.f
-        );
     }
 
     CCRect settingsStepRect(int cell, bool plus) {
@@ -4364,19 +4433,19 @@ finally {
         if (!label) {
             return text;
         }
-        label->setString(text.c_str());
+        label->setString(uiText(text).c_str());
         if (label->getContentSize().width * label->getScale() <= maxWidth) {
             return text;
         }
         while (text.size() > 3) {
             text.pop_back();
             std::string candidate = text + "...";
-            label->setString(candidate.c_str());
+            label->setString(uiText(candidate).c_str());
             if (label->getContentSize().width * label->getScale() <= maxWidth) {
                 return candidate;
             }
         }
-        label->setString("");
+        label->setString(uiText("").c_str());
         return {};
     }
 
@@ -4397,7 +4466,7 @@ finally {
             }
             int const entry = newest - (rowCount - 1 - row);
             if (entry < 0 || entry >= static_cast<int>(logs.size())) {
-                label->setString("");
+                label->setString(uiText("").c_str());
                 continue;
             }
             std::string text = singleLineLog(logs[static_cast<size_t>(entry)]);
@@ -6046,7 +6115,7 @@ finally {
         if (m_pageTitleLabel) {
             // the title of the card always reads the page that is open, and it stays inside
             // the width of the highlight pill above so the two never fight for attention
-            m_pageTitleLabel->setString(tabName(m_activeTab).c_str());
+            m_pageTitleLabel->setString(uiText(tabName(m_activeTab)).c_str());
             // start from the plain size every time, so switching to a shorter page name does
             // not leave the title at the size the previous (longer) name needed
             m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale() * uiFontCompensation(true));
@@ -6064,11 +6133,11 @@ finally {
             if (m_modeTickBtnLabels[index]) { m_modeTickBtnLabels[index]->setVisible(true); }
         }
         if (m_modeTicksHeaderLabel) {
-            m_modeTicksHeaderLabel->setString("ticks per mode");
+            m_modeTicksHeaderLabel->setString(uiText(tr("ticks per mode")).c_str());
             m_modeTicksHeaderLabel->setVisible(false);
         }
         if (m_modeTicksHintLabel) {
-            m_modeTicksHintLabel->setString("top row -5 / +5, bottom row - / +, tap the tile for auto");
+            m_modeTicksHintLabel->setString(uiText(tr("top row -5 / +5, bottom row - / +, tap the tile for auto")).c_str());
         }
         bool const showLog = m_activeTab == 0;
         bool const showStage = m_activeTab == 1;
@@ -6147,11 +6216,11 @@ finally {
         ccColor3B live = state.isEnabled ? accentColor() : warningColor();
 
         if (m_stageIndexLabel) {
-            m_stageIndexLabel->setString(fmt::format("{:02}/{:02}", state.stageIndex + 1, stageTotalCount()).c_str());
+            m_stageIndexLabel->setString(uiText(fmt::format("{:02}/{:02}", state.stageIndex + 1, stageTotalCount())).c_str());
             m_stageIndexLabel->setColor(live);
         }
         if (m_stageNameLabel) {
-            m_stageNameLabel->setString(stageTitleAt(state.stageIndex).c_str());
+            m_stageNameLabel->setString(uiText(stageTitleAt(state.stageIndex)).c_str());
             m_stageNameLabel->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
         }
         if (m_stageDescriptionLabel) {
@@ -6162,12 +6231,12 @@ finally {
             auto description = state.isEnabled
                 ? trFormat(tr("{0} {1} all  /  {2} {3} wave"), allTicks, allUnit, waveTicks, waveUnit)
                 : tr("raw input / stage disabled");
-            m_stageDescriptionLabel->setString(description.c_str());
+            m_stageDescriptionLabel->setString(uiText(description).c_str());
             m_stageDescriptionLabel->setColor(state.isEnabled ? softTextColor() : warningColor());
         }
 
         if (m_statusLabel) {
-            m_statusLabel->setString(tr(state.isEnabled ? "buffer on" : "buffer off").c_str());
+            m_statusLabel->setString(uiText(tr(state.isEnabled ? "buffer on" : "buffer off")).c_str());
             m_statusLabel->setColor(state.isEnabled ? (lightSurface() ? softTextColor() : secondaryColor()) : warningColor());
 
             float labelWidth = m_statusLabel->getContentSize().width * m_statusLabel->getScale();
@@ -6321,7 +6390,7 @@ finally {
                 if (m_tickValueLabels[row]) {
                     int ticks = row == 0 ? shownAll : shownWave;
                     m_tickValueLabels[row]->setScale(0.62f * getUIFontScale() * uiFontCompensation(true));
-                    m_tickValueLabels[row]->setString(state.isEnabled ? fmt::format("{}t", ticks).c_str() : "off");
+                    m_tickValueLabels[row]->setString(uiText(state.isEnabled ? fmt::format("{}t", ticks).c_str() : "off").c_str());
                     m_tickValueLabels[row]->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
                     fitLabelToWidth(m_tickValueLabels[row], TICK_VALUE_W - 10.f);
                     m_tickValueLabels[row]->setVisible(showStageTab && !isCustomSelected);
@@ -6407,7 +6476,7 @@ finally {
             if (m_stageKeyLabel) {
                 m_stageKeyLabel->setVisible(showStageTab && !isMobileHost());
                 m_stageKeyLabel->setScale(0.58f * getUIFontScale() * uiFontCompensation(false));
-                m_stageKeyLabel->setString(fmt::format("key {}", stageKeyText(state.stageIndex)).c_str());
+                m_stageKeyLabel->setString(uiText(fmt::format("key {}", stageKeyText(state.stageIndex))).c_str());
                 fitLabelToWidth(m_stageKeyLabel, stageKeyRect().size.width - 16.f);
             }
 
@@ -6418,24 +6487,26 @@ finally {
                 if (g_stageKeyCapture) {
                     m_stageTimingLabels[2]->setColor(accentColor());
                     auto const waiting = tr("waiting for key press...  esc cancels, backspace clears");
-                    m_stageTimingLabels[2]->setString(waiting.c_str());
+                    m_stageTimingLabels[2]->setString(uiText(waiting).c_str());
                 }
                 else if (!state.isEnabled) {
-                    m_stageTimingLabels[2]->setString("raw input, nothing is buffered");
+                    m_stageTimingLabels[2]->setString(uiText("raw input, nothing is buffered").c_str());
                 }
                 else if (overSafeTicks) {
-                    m_stageTimingLabels[2]->setString(fmt::format("warning: over {} ticks may lag or work worse than {}", CUSTOM_TICKS_SAFE, CUSTOM_TICKS_SAFE).c_str());
+                    int const safe = CUSTOM_TICKS_SAFE;
+                    m_stageTimingLabels[2]->setString(uiText(trFormat(tr("warning: over {0} ticks may lag or work worse than {1}"), safe, safe)).c_str());
                 }
                 else if (isCustomSelected) {
-                    m_stageTimingLabels[2]->setString(fmt::format("tune each delay with -5 / -1 / +1 / +5, up to {} ticks", CUSTOM_TICKS_MAX).c_str());
+                    int const limit = CUSTOM_TICKS_MAX;
+                    m_stageTimingLabels[2]->setString(uiText(trFormat(tr("tune each delay with -5 / -1 / +1 / +5, up to {0} ticks"), limit)).c_str());
                 }
                 else if (canAddCustom) {
                     auto const editable = tr("tap + custom to make an editable copy of this stage");
-                    m_stageTimingLabels[2]->setString(editable.c_str());
+                    m_stageTimingLabels[2]->setString(uiText(editable).c_str());
                 }
                 else {
                     auto const limitReached = tr("custom stage limit reached");
-                    m_stageTimingLabels[2]->setString(limitReached.c_str());
+                    m_stageTimingLabels[2]->setString(uiText(limitReached).c_str());
                 }
                 m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale() * uiFontCompensation(false));
                 float const hintRight = isMobileHost() ? CONTENT_RIGHT - 22.f : stageKeyRect().getMinX() - 12.f;
@@ -6476,7 +6547,7 @@ finally {
             if (paneScroll > 0) {
                 countText += fmt::format(" - back {}", paneScroll);
             }
-            m_activityCountLabel->setString(countText.c_str());
+            m_activityCountLabel->setString(uiText(countText).c_str());
             float natural = m_activityCountLabel->getContentSize().width * m_activityCountLabel->getScale();
             float right = m_activityCountLabel->getPositionX() + natural;
             float const limit = LOG_EXPAND_X - 12.f;
@@ -6530,7 +6601,7 @@ finally {
                 if (viewScroll > 0) {
                     countText += fmt::format(" - back {}", viewScroll);
                 }
-                m_logViewCountLabel->setString(countText.c_str());
+                m_logViewCountLabel->setString(uiText(countText).c_str());
             }
             if (m_logViewBar) {
                 glass::clear(m_logViewBar);
@@ -6547,24 +6618,24 @@ finally {
         bool const glowOn = getUIGlow();
         bool const glassOn = getUIGlass();
         if (m_settingsValueLabels[0]) {
-            m_settingsValueLabels[0]->setString(tr(glowOn ? "on" : "off").c_str());
+            m_settingsValueLabels[0]->setString(uiText(tr(glowOn ? "on" : "off")).c_str());
             m_settingsValueLabels[0]->setColor(glowOn ? accentColor() : faintTextColor());
         }
         if (m_settingsValueLabels[1]) {
-            m_settingsValueLabels[1]->setString(fmt::format("{}%", std::lround(getUIPanelScale() * 100.f)).c_str());
+            m_settingsValueLabels[1]->setString(uiText(fmt::format("{}%", std::lround(getUIPanelScale() * 100.f))).c_str());
             m_settingsValueLabels[1]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[2]) {
-            m_settingsValueLabels[2]->setString(fmt::format("{}%", std::lround(std::clamp(
-                static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")), FONT_SCALE_MIN, FONT_SCALE_MAX) * 100.f)).c_str());
+            m_settingsValueLabels[2]->setString(uiText(fmt::format("{}%", std::lround(std::clamp(
+                static_cast<float>(Mod::get()->getSettingValue<double>("ui-font-scale")), FONT_SCALE_MIN, FONT_SCALE_MAX) * 100.f))).c_str());
             m_settingsValueLabels[2]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[3]) {
-            m_settingsValueLabels[3]->setString(tr(glassOn ? "glass" : "classic").c_str());
+            m_settingsValueLabels[3]->setString(uiText(tr(glassOn ? "glass" : "classic")).c_str());
             m_settingsValueLabels[3]->setColor(glassOn ? accentColor() : faintTextColor());
         }
         if (m_settingsValueLabels[4]) {
-            m_settingsValueLabels[4]->setString(tr(uiLanguageName(uiLanguage())).c_str());
+            m_settingsValueLabels[4]->setString(uiText(tr(uiLanguageName(uiLanguage()))).c_str());
             m_settingsValueLabels[4]->setColor(accentColor());
         }
         if (m_themeValueLabel) {
@@ -6577,7 +6648,7 @@ finally {
                     break;
                 }
             }
-            m_themeValueLabel->setString(tr(themeName).c_str());
+            m_themeValueLabel->setString(uiText(tr(themeName)).c_str());
             m_themeValueLabel->setColor(themeName[0] ? accentColor() : faintTextColor());
         }
 
@@ -6586,7 +6657,7 @@ finally {
             int const ticks = modeTicksAt(index);
             if (m_modeTickValueLabels[index]) {
                 auto const autoText = tr("auto");
-                m_modeTickValueLabels[index]->setString(ticks > 0 ? fmt::format("{}t", ticks).c_str() : autoText.c_str());
+                m_modeTickValueLabels[index]->setString(uiText(ticks > 0 ? fmt::format("{}t", ticks).c_str() : autoText).c_str());
                 m_modeTickValueLabels[index]->setColor(ticks > 0 ? onSurfaceStrong() : faintTextColor());
             }
             if (auto* icon = m_modeTickIcons[index]) {
@@ -7634,7 +7705,7 @@ finally {
             auto name = tabName(m_tabOrder[slot]);
             char const* shown = label->getString();
             if (!shown || std::string(shown) != name) {
-                label->setString(name.c_str());
+                label->setString(uiText(name).c_str());
             }
             bool const isActive = slot == activeSlot;
             label->stopAllActions();
@@ -8161,14 +8232,14 @@ finally {
             return;
         }
         m_configStatusLabel->stopAllActions();
-        m_configStatusLabel->setString(text.c_str());
+        m_configStatusLabel->setString(uiText(text).c_str());
         m_configStatusLabel->setColor(ok ? accentColor() : warningColor());
         m_configStatusLabel->setOpacity(255);
         m_configStatusLabel->runAction(CCSequence::create(
             CCDelayTime::create(2.0f),
             CallFuncExt::create([this] {
                 if (m_configStatusLabel) {
-                    m_configStatusLabel->setString("");
+                    m_configStatusLabel->setString(uiText("").c_str());
                 }
             }),
             nullptr
@@ -8375,12 +8446,12 @@ finally {
         bool didCopy = geode::utils::clipboard::write(text.c_str());
         if (m_copyLabel) {
             m_copyLabel->stopAllActions();
-            m_copyLabel->setString(didCopy ? "copied" : "failed");
+            m_copyLabel->setString(uiText(tr(didCopy ? "copied" : "failed")).c_str());
             m_copyLabel->runAction(CCSequence::create(
                 CCDelayTime::create(1.2f),
                 CallFuncExt::create([this] {
                     if (m_copyLabel) {
-                        m_copyLabel->setString("copy");
+                        m_copyLabel->setString(uiText(tr("copy")).c_str());
                     }
                 }),
                 nullptr
