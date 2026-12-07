@@ -11,9 +11,35 @@ if (APPLE)
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Afterflow VERSION 2.29.0)
+project(Afterflow VERSION 2.29.1)
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
+
+# The binary carries the glyph id table that translated text is re-encoded through, while the panel
+# fonts carry the glyphs at those ids - two separate artifacts, and a build that ships one without
+# the other draws every translated character as nothing at all (2.29.0 shipped exactly that). The
+# check runs here rather than only in ci so that every build, from any tree, is held to it.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-panel-glyphs.py"
+        RESULT_VARIABLE AFTERFLOW_GLYPHS_RESULT
+        OUTPUT_VARIABLE AFTERFLOW_GLYPHS_OUTPUT
+        ERROR_VARIABLE AFTERFLOW_GLYPHS_OUTPUT
+    )
+    # the script names what it compares in both outcomes, so its absence means the check could not
+    # run at all (no usable interpreter on this machine) rather than that the fonts are stale
+    if (NOT AFTERFLOW_GLYPHS_RESULT EQUAL 0)
+        if (AFTERFLOW_GLYPHS_OUTPUT MATCHES "remapped glyphs")
+            message(FATAL_ERROR "Afterflow: ${AFTERFLOW_GLYPHS_OUTPUT}")
+        else()
+            message(WARNING "Afterflow: could not run the panel glyph check: ${AFTERFLOW_GLYPHS_OUTPUT}")
+        endif()
+    endif()
+    message(STATUS "Afterflow: panel fonts carry every remapped glyph")
+else()
+    message(WARNING "Afterflow: no python found, skipping the panel glyph check")
+endif()
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 

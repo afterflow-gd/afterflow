@@ -1045,9 +1045,14 @@ namespace {
         }
     }
 
+    // the panel fonts are generated from the translation table and the binary carries the matching
+    // id table, so a package whose fonts are older than its binary would look every translated
+    // character up and find nothing - the two are checked once, see panelFontCarriesGeneratedGlyphs
+    bool panelFontCarriesGeneratedGlyphs();
+
     std::string tr(std::string const& english) {
         int const language = uiLanguage();
-        if (language == LANG_EN) {
+        if (language == LANG_EN || !panelFontCarriesGeneratedGlyphs()) {
             return english;
         }
         auto const* entry = translationFor(english);
@@ -1098,7 +1103,7 @@ namespace {
     // every language but english draws through the remap above, because only english can be
     // sure its text is inside the range the engine reaches directly
     bool uiFontNeedsFallback() {
-        return uiLanguage() != LANG_EN;
+        return uiLanguage() != LANG_EN && panelFontCarriesGeneratedGlyphs();
     }
 
     // cocos only looks a bitmap font glyph up for ids inside its own key range, so the panel
@@ -3220,6 +3225,40 @@ finally {
     char const* panelBodyFont() {
         static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-body.fnt"_spr) ? "afterflow-body.fnt"_spr : "bigFont.fnt";
         return font;
+    }
+
+    // the fonts are generated next to the id table this binary carries (tools/gen-panel-glyphs.py).
+    // a package whose fonts predate that table - an install that was never re-extracted, or a build
+    // that shipped without the generator - declares none of the moved glyphs, and every translated
+    // character would then be looked up and found missing; the two are compared once so that a
+    // mismatch reads as english instead of nothing at all
+    bool panelFontCarriesGeneratedGlyphs() {
+        static bool const carried = [] {
+            auto const fonts = { panelBodyFont(), panelDisplayFont() };
+            for (auto const* font : fonts) {
+                auto* probe = CCLabelBMFont::create("afterflow", font);
+                auto* configuration = probe ? probe->getConfiguration() : nullptr;
+                auto* characters = configuration ? configuration->getCharacterSet() : nullptr;
+                if (!characters) {
+                    log::warn("afterflow: could not read the glyph table of {}, staying on english", font);
+                    return false;
+                }
+                for (auto const& slot : afterflow::WIDE_FONT_SLOTS) {
+                    auto const id = static_cast<unsigned int>(static_cast<long long>(slot.codepoint) + slot.offset);
+                    if (characters->find(id) == characters->end()) {
+                        log::warn(
+                            "afterflow: {} has no glyph id {} - the bundled fonts are older than this build, staying on english",
+                            font, id
+                        );
+                        return false;
+                    }
+                }
+                auto const glyphs = sizeof(afterflow::WIDE_FONT_SLOTS) / sizeof(afterflow::WIDE_FONT_SLOTS[0]);
+                log::info("afterflow: {} carries all {} moved glyphs", font, glyphs);
+            }
+            return true;
+        }();
+        return carried;
     }
 
     // the panel fonts carry every glyph the translations need (tools/gen-panel-glyphs.py), so

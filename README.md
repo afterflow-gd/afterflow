@@ -1,7 +1,6 @@
  <p align="center">
   <img src="./logo.png" alt="Afterflow logo" width="160">
 </p>
-
 <h1 align="center">Afterflow</h1>
 
 <p align="center">
