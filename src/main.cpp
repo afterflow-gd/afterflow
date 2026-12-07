@@ -912,6 +912,7 @@ namespace {
             { "+ custom", "+ personalizada", "+ tùy chỉnh", "+ своя" },
             { "remove", "quitar", "xóa", "удалить" },
             { "key unbound", "tecla sin asignar", "chưa gán phím", "клавиша не назначена" },
+            { "key {0}", "tecla {0}", "phím {0}", "клавиша {0}" },
             { "unbound", "sin asignar", "chưa gán", "не назначена" },
             { "waiting for key press...  esc cancels, backspace clears", "esperando una tecla...  esc cancela, retroceso borra", "đang chờ phím...  esc hủy, backspace xóa", "ожидание нажатия...  esc отменяет, backspace очищает" },
             { "tap + custom to make an editable copy of this stage", "toca + personalizada para crear una copia editable de esta etapa", "chạm + tùy chỉnh để tạo bản sửa được của giai đoạn này", "нажмите + своя, чтобы создать редактируемую копию ступени" },
@@ -938,6 +939,32 @@ namespace {
             { "0 events", "0 eventos", "0 sự kiện", "0 событий" },
             { "/ 0 events", "/ 0 eventos", "/ 0 sự kiện", "/ 0 событий" },
             { "drag or scroll to move - tap the list to jump back to latest", "arrastra o desplaza para mover - toca la lista para volver a lo último", "kéo hoặc cuộn để di chuyển - chạm danh sách để về mới nhất", "перетаскивайте или прокручивайте - нажмите список, чтобы вернуться к последним" },
+            { "no activity yet / inputs will appear here", "aún no hay actividad / los inputs aparecerán aquí", "chưa có hoạt động / input sẽ hiện ở đây", "пока пусто / ввод появится здесь" },
+            { "starting mode: {}", "modo inicial: {}", "chế độ bắt đầu: {}", "стартовый режим: {}" },
+            { "{} cycles anywhere: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", "{} cambia en cualquier lugar: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", "{} đổi ở mọi nơi: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> tắt", "{} переключает везде: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> выкл" },
+            { "tap the afterflow logo to open the control deck", "toca el logo de afterflow para abrir el panel de control", "chạm logo afterflow để mở bảng điều khiển", "нажмите на логотип afterflow, чтобы открыть панель управления" },
+            { "{} opens the control deck", "{} abre el panel de control", "{} mở bảng điều khiển", "{} открывает панель управления" },
+            { "host os: {} ({})", "sistema: {} ({})", "hệ điều hành: {} ({})", "система: {} ({})" },
+            { "version check: up to date (v{})", "comprobación de versión: al día (v{})", "kiểm tra phiên bản: mới nhất (v{})", "проверка обновлений: актуальная версия (v{})" },
+            { "version check: version.txt is empty", "comprobación de versión: version.txt está vacío", "kiểm tra phiên bản: version.txt trống", "проверка обновлений: файл version.txt пуст" },
+            { "version check: v{} is in version.txt but the tag is not pushed yet, not showing an update", "comprobación de versión: v{} está en version.txt pero la etiqueta aún no se ha subido, no se muestra una actualización", "kiểm tra phiên bản: v{} có trong version.txt nhưng thẻ chưa được đẩy, không hiện cập nhật", "проверка обновлений: в version.txt стоит v{}, но тег ещё не отправлен, обновление не показывается" },
+            { "version check failed (http {}), installed v{}", "la comprobación de versión falló (http {}), instalada v{}", "kiểm tra phiên bản thất bại (http {}), đang cài v{}", "проверка обновлений не удалась (http {}), установлена v{}" },
+            { "version check failed: empty response", "la comprobación de versión falló: respuesta vacía", "kiểm tra phiên bản thất bại: phản hồi trống", "проверка обновлений не удалась: пустой ответ" },
+            { "downloading update from {} (target v{})", "descargando actualización desde {} (objetivo v{})", "đang tải cập nhật từ {} (mục tiêu v{})", "скачивание обновления с {} (цель v{})" },
+            { "out of date: v{} installed, latest is {}", "desactualizado: instalada v{}, la última es {}", "đã cũ: đang cài v{}, mới nhất là {}", "устаревшая версия: установлена v{}, последняя {}" },
+            { "update at {}", "actualización en {}", "cập nhật tại {}", "обновление: {}" },
+            { "terminal failed to open", "no se pudo abrir la terminal", "không mở được terminal", "не удалось открыть терминал" },
+            { "terminal failed to open: {}", "no se pudo abrir la terminal: {}", "không mở được terminal: {}", "не удалось открыть терминал: {}" },
+            { "waiting for key press...", "esperando una tecla...", "đang chờ phím...", "ожидание нажатия клавиши..." },
+            { "key capture cancelled", "captura de tecla cancelada", "đã huỷ ghi phím", "запись клавиши отменена" },
+            { "{} key cleared", "tecla de {} borrada", "đã xoá phím {}", "клавиша {} очищена" },
+            { "{} is already used by {}", "{} ya lo usa {}", "{} đã được dùng bởi {}", "{} уже занята в {}" },
+            { "stage set -> {}", "etapa fijada -> {}", "đã đặt giai đoạn -> {}", "ступень задана -> {}" },
+            { "stage off (100% raw input)", "etapa desactivada (100% entrada directa)", "đã tắt giai đoạn (100% đầu vào gốc)", "ступень выключена (100% сырой ввод)" },
+            { "stage {0}: {1} ticks all | {2} ticks wave ({3}f all | {4}f wave @ 60fps)", "etapa {0}: {1} ticks todos | {2} ticks onda ({3}f todos | {4}f onda @ 60fps)", "giai đoạn {0}: {1} tick tất cả | {2} tick sóng ({3}f tất cả | {4}f sóng @ 60fps)", "ступень {0}: {1} тиков на всё | {2} тиков на волну ({3}f на всё | {4}f на волну @ 60fps)" },
+            { "off (raw input)", "desactivado (entrada directa)", "tắt (đầu vào gốc)", "выкл (сырой ввод)" },
+            { "{} cycle -> {}", "ciclo de {} -> {}", "chu kỳ {} -> {}", "{} цикл -> {}" },
+            { "buffer ready | {} | {} cycles", "búfer listo | {} | {} ciclos", "bộ đệm sẵn sàng | {} | {} chu kỳ", "буфер готов | {} | {} циклов" },
             // credits
             { "afterflow - who put it together", "afterflow - quién lo hizo", "afterflow - ai đã tạo nên", "afterflow — кто это сделал" },
             { "creator of afterflow + original ui", "creador de afterflow + interfaz original", "người tạo ra afterflow + giao diện gốc", "автор afterflow и оригинального интерфейса" },
@@ -1018,7 +1045,8 @@ namespace {
         }
     }
 
-    std::string tr(std::string const& english) {        int const language = uiLanguage();
+    std::string tr(std::string const& english) {
+        int const language = uiLanguage();
         if (language == LANG_EN) {
             return english;
         }
@@ -1067,37 +1095,66 @@ namespace {
     }
 
     // our panel fonts and cocos' bigFont only carry ascii glyphs, so any text with accents,
-    // cyrillic or vietnamese diacritics has to go through chatFont, the one font in the game
-    // that covers all of them - otherwise those letters simply do not draw
+    // every language but english draws through the remap above, because only english can be
+    // sure its text is inside the range the engine reaches directly
     bool uiFontNeedsFallback() {
         return uiLanguage() != LANG_EN;
     }
 
-    // cocos' bitmap font glyph table is indexed by codepoint and stops well below cyrillic, so
-    // afterflow-wide.fnt re-declares the glyphs the panel needs above that cap at free ids below
-    // it - and text drawn with that font has to be re-encoded through the same table. the pairs
-    // come from tools/gen-wide-font.py and are sorted, so this is a binary search.
+    // cocos only looks a bitmap font glyph up for ids inside its own key range, so the panel
+    // fonts declare the glyphs the translations need that are outside it at free ids inside it -
+    // and text has to be re-encoded through the same table before it reaches a label. the pairs
+    // come from tools/gen-panel-glyphs.py and are sorted, so this is a binary search.
     unsigned int remapForWideFont(unsigned int codepoint) {
         auto const* begin = afterflow::WIDE_FONT_SLOTS;
         auto const* end = begin + sizeof(afterflow::WIDE_FONT_SLOTS) / sizeof(afterflow::WIDE_FONT_SLOTS[0]);
         auto const found = std::lower_bound(
             begin, end, codepoint,
-            [](afterflow::WideFontSlot const& slot, unsigned int value) { return slot.from < value; }
+            [](afterflow::WideFontSlot const& slot, unsigned int value) { return slot.codepoint < value; }
         );
-        return found != end && found->from == codepoint ? found->to : codepoint;
+        if (found == end || found->codepoint != codepoint) {
+            return codepoint;
+        }
+        return static_cast<unsigned int>(static_cast<long long>(codepoint) + found->offset);
     }
 
     void appendCodepointAsUtf8(std::string& out, unsigned int codepoint) {
         if (codepoint < 0x80) {
             out += static_cast<char>(codepoint);
-        } else if (codepoint < 0x800) {
-            out += static_cast<char>(0xC0 | (codepoint >> 6));
-            out += static_cast<char>(0x80 | (codepoint & 0x3F));
-        } else {
-            out += static_cast<char>(0xE0 | (codepoint >> 12));
-            out += static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (codepoint & 0x3F));
+            return;
         }
+        static unsigned char const LEAD[5] = { 0, 0, 0xC0, 0xE0, 0xF0 };
+        int const width = codepoint < 0x800 ? 2 : (codepoint < 0x10000 ? 3 : 4);
+        out += static_cast<char>(LEAD[width] | (codepoint >> (6 * (width - 1))));
+        for (int extra = width - 2; extra >= 0; --extra) {
+            out += static_cast<char>(0x80 | ((codepoint >> (6 * extra)) & 0x3Fu));
+        }
+    }
+
+    // byte width of the well formed sequence that starts at index, 0 when the byte cannot
+    // start one - a lone continuation byte, an over long lead, or a sequence cut short
+    size_t wellFormedSequenceWidth(std::string const& text, size_t index) {
+        unsigned char const lead = static_cast<unsigned char>(text[index]);
+        size_t width = 0;
+        if (lead < 0x80) {
+            width = 1;
+        } else if (lead >= 0xC2 && lead <= 0xDF) {
+            width = 2;
+        } else if (lead >= 0xE0 && lead <= 0xEF) {
+            width = 3;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            width = 4;
+        }
+        if (width == 0 || index + width > text.size()) {
+            return 0;
+        }
+        for (size_t extra = 1; extra < width; ++extra) {
+            unsigned char const continuation = static_cast<unsigned char>(text[index + extra]);
+            if ((continuation & 0xC0u) != 0x80u) {
+                return 0;
+            }
+        }
+        return width;
     }
 
     // the last step before any text reaches a panel label: english hands it back untouched
@@ -1110,23 +1167,15 @@ namespace {
         size_t index = 0;
         while (index < text.size()) {
             unsigned char const lead = static_cast<unsigned char>(text[index]);
-            unsigned int codepoint = lead;
-            size_t width = 1;
-            if (lead >= 0xF0) {
-                codepoint = lead & 0x07u;
-                width = 4;
-            } else if (lead >= 0xE0) {
-                codepoint = lead & 0x0Fu;
-                width = 3;
-            } else if (lead >= 0xC0) {
-                codepoint = lead & 0x1Fu;
-                width = 2;
-            }
-            if (index + width > text.size()) {
-                appendCodepointAsUtf8(out, lead);
+            size_t const width = wellFormedSequenceWidth(text, index);
+            // a byte that does not begin an encoded character is copied through as it is:
+            // remapping it would put some other letter on screen instead of the one we got
+            if (width <= 1) {
+                out += text[index];
                 ++index;
                 continue;
             }
+            unsigned int codepoint = width == 2 ? (lead & 0x1Fu) : (width == 3 ? (lead & 0x0Fu) : (lead & 0x07u));
             for (size_t extra = 1; extra < width; ++extra) {
                 codepoint = (codepoint << 6) | (static_cast<unsigned char>(text[index + extra]) & 0x3Fu);
             }
@@ -1135,7 +1184,6 @@ namespace {
         }
         return out;
     }
-
 
     std::filesystem::path macTerminalCommandPath() {
         return macRuntimeDir() / "afterflow-terminal.command";
@@ -1828,7 +1876,20 @@ finally {
 
     template <class... Args>
     void say(fmt::format_string<Args...> formatString, Args&&... arguments) {
-        auto message = fmt::format(formatString, std::forward<Args>(arguments)...);
+        // the log page is part of the panel, so its lines follow the panel language too. the
+        // translated text is still a format string, so the arguments go in after the lookup.
+        // a translation with a typo in it should only cost that line, never the whole panel
+        auto const pattern = formatString.get();
+        std::string message;
+        try {
+            message = fmt::vformat(
+                tr(std::string(pattern.data(), pattern.size())),
+                fmt::make_format_args(arguments...)
+            );
+        }
+        catch (std::exception const&) {
+            message = fmt::format(formatString, std::forward<Args>(arguments)...);
+        }
         appendTerminalLog(message);
     }
 
@@ -2843,10 +2904,17 @@ finally {
 
     std::string stageBanner() {
         if (!state.isEnabled) {
-            return "stage off (100% raw input)";
+            return tr("stage off (100% raw input)");
         }
-        return fmt::format("stage {}: {} ticks all | {} ticks wave ({:g}f all | {:g}f wave @ 60fps)",
-            state.stageIndex + 1, state.ticksAllModes, state.ticksWaveMode, state.ticksAllModes / 4.f, state.ticksWaveMode / 4.f);
+        // the numbers stay in the sentence, so the whole line is one translated format string
+        // and every language can put the stage number and the tick counts where it wants them
+        auto const stageNumber = std::to_string(state.stageIndex + 1);
+        auto const ticksAll = std::to_string(state.ticksAllModes);
+        auto const ticksWave = std::to_string(state.ticksWaveMode);
+        auto const framesAll = fmt::format("{:g}", state.ticksAllModes / 4.f);
+        auto const framesWave = fmt::format("{:g}", state.ticksWaveMode / 4.f);
+        auto const format = tr("stage {0}: {1} ticks all | {2} ticks wave ({3}f all | {4}f wave @ 60fps)");
+        return trFormat(format, stageNumber, ticksAll, ticksWave, framesAll, framesWave);
     }
 
     constexpr float DECK_WIDTH = 700.f;
@@ -3154,63 +3222,15 @@ finally {
         return font;
     }
 
-    // chatFont is the only font in the game that carries spanish accents, the full vietnamese
-    // diacritic set and cyrillic, so it is the fallback for every other language - and
-    // afterflow-wide.fnt is that same atlas with the glyphs above cocos' codepoint cap moved to
-    // free ids below it, because without that move cyrillic never draws at all
-    char const* wideScriptFont() {
-        static char const* font = geode::cocos::fileExistsInSearchPaths("afterflow-wide.fnt"_spr)
-            ? "afterflow-wide.fnt"_spr
-            : "chatFont.fnt";
-        return font;
-    }
-
-    // chatFont is authored far smaller than the panel fonts (its line height is 17 against
-    // 51 and 82), so the same scale would draw tiny text: measure both once and hand back the
-    // factor that puts them on the same height
-    float fontProbeHeight(char const* font) {
-        auto* probe = CCLabelBMFont::create("Hxpg", font);
-        if (!probe) {
-            return 0.f;
-        }
-        float const height = probe->getContentSize().height;
-        return height;
-    }
-
-    float uiFontCompensation(bool isDisplay) {
-        if (!uiFontNeedsFallback()) {
-            return 1.f;
-        }
-        static float bodyRatio = 0.f;
-        static float displayRatio = 0.f;
-        float& cached = isDisplay ? displayRatio : bodyRatio;
-        if (cached <= 0.f) {
-            float const panel = fontProbeHeight(isDisplay ? panelDisplayFont() : panelBodyFont());
-            float const wide = fontProbeHeight(wideScriptFont());
-            cached = panel > 1.f && wide > 1.f ? panel / wide : (isDisplay ? 82.f / 17.f : 51.f / 17.f);
-        }
-        return cached;
-    }
-
-    char const* displayFont() {
-        return uiFontNeedsFallback() ? wideScriptFont() : panelDisplayFont();
-    }
-
-    char const* bodyFont() {
-        return uiFontNeedsFallback() ? wideScriptFont() : panelBodyFont();
-    }
-
-    // keepPanelFont is for text that is never translated - the brand wordmark - so it keeps
-    // the panel typeface and its metrics whatever language the panel is reading in
-    CCLabelBMFont* makeLabel(std::string const& text, bool isDisplay, float scale, ccColor3B color, bool keepPanelFont = false) {
-        char const* font = keepPanelFont
-            ? (isDisplay ? panelDisplayFont() : panelBodyFont())
-            : (isDisplay ? displayFont() : bodyFont());
+    // the panel fonts carry every glyph the translations need (tools/gen-panel-glyphs.py), so
+    // both scripts draw with the same typeface and metrics - only the encoding differs
+    CCLabelBMFont* makeLabel(std::string const& text, bool isDisplay, float scale, ccColor3B color) {
+        char const* font = isDisplay ? panelDisplayFont() : panelBodyFont();
         auto* label = CCLabelBMFont::create(uiText(text).c_str(), font);
         if (!label) {
             return nullptr;
         }
-        label->setScale(scale * getUIFontScale() * (keepPanelFont ? 1.f : uiFontCompensation(isDisplay)));
+        label->setScale(scale * getUIFontScale());
         label->setColor(color);
         if (auto* texture = label->getTexture()) {
             texture->setAntiAliasTexParameters();
@@ -3445,7 +3465,7 @@ finally {
                 letter = mixColor(letter, onSurfaceStrong(), 0.6f);
             }
             std::string const glyph(1, text[static_cast<size_t>(index)]);
-            auto* main = makeLabel(glyph, true, scale, letter, true);
+            auto* main = makeLabel(glyph, true, scale, letter);
             if (!main) {
                 continue;
             }
@@ -4415,6 +4435,26 @@ finally {
         return button;
     }
 
+    // bytes of the codepoint that starts with this lead byte. counting characters instead of
+    // bytes matters here: a cyrillic letter is two bytes, so a byte cut lands inside one and
+    // leaves the label with nothing it can draw
+    size_t utf8Width(char lead) {
+        auto const value = static_cast<unsigned char>(lead);
+        if (value < 0x80) {
+            return 1;
+        }
+        if ((value >> 5) == 0x6) {
+            return 2;
+        }
+        if ((value >> 4) == 0xE) {
+            return 3;
+        }
+        if ((value >> 3) == 0x1E) {
+            return 4;
+        }
+        return 1;
+    }
+
     std::string singleLineLog(std::string text) {
         for (auto& character : text) {
             if (character == '\n' || character == '\r' || character == '\t') {
@@ -4422,8 +4462,20 @@ finally {
             }
         }
         constexpr size_t MAX_LENGTH = 30;
-        if (text.size() > MAX_LENGTH) {
-            text.resize(MAX_LENGTH - 3);
+        size_t index = 0;
+        size_t characters = 0;
+        while (index < text.size() && characters < MAX_LENGTH) {
+            index += utf8Width(text[index]);
+            ++characters;
+        }
+        if (index < text.size()) {
+            size_t limit = index;
+            for (int removed = 0; removed < 3 && limit > 0; ++removed) {
+                do {
+                    --limit;
+                } while (limit > 0 && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80);
+            }
+            text.resize(limit);
             text += "...";
         }
         return text;
@@ -4438,7 +4490,13 @@ finally {
             return text;
         }
         while (text.size() > 3) {
-            text.pop_back();
+            // drop a whole character, not a byte: half of a cyrillic letter draws as nothing,
+            // so it would just push the ellipsis around without shortening the line
+            size_t cut = text.size() - 1;
+            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+                --cut;
+            }
+            text.resize(cut);
             std::string candidate = text + "...";
             label->setString(uiText(candidate).c_str());
             if (label->getContentSize().width * label->getScale() <= maxWidth) {
@@ -4447,6 +4505,22 @@ finally {
         }
         label->setString(uiText("").c_str());
         return {};
+    }
+
+    // true when a log line belongs to one of the dimmed background groups. english is matched
+    // as-is, and every other language through the literal part of the translated format string
+    // (the text before the first placeholder), so the dimming survives translation
+    bool logLineIsLowPriority(std::string const& text, std::string_view english, std::string_view formatKey) {
+        if (text.find(english) != std::string::npos) {
+            return true;
+        }
+        if (uiLanguage() == LANG_EN) {
+            return false;
+        }
+        auto const translated = tr(std::string(formatKey));
+        auto const brace = translated.find('{');
+        auto const prefix = translated.substr(0, brace);
+        return !prefix.empty() && text.find(prefix) != std::string::npos;
     }
 
     void renderLogRows(
@@ -4473,9 +4547,11 @@ finally {
             bool const isLatest = markLatest && scroll <= 0 && row == rowCount - 1;
             text = (isLatest ? "> " : "  ") + text;
             fitLogLine(label, text, maxWidth);
-            bool lowPriority = text.find("host os") != std::string::npos
-                || text.find("loader") != std::string::npos
-                || text.find("version check") != std::string::npos;
+            // these lines are background noise, so they are drawn dimmer. the log stores the
+            // translated line, so the check has to recognise it in the active language too
+            bool lowPriority = logLineIsLowPriority(text, "host os", "host os: {} ({})")
+                || logLineIsLowPriority(text, "loader", "loader")
+                || logLineIsLowPriority(text, "version check", "version check: up to date (v{})");
             label->setScale(isLatest ? baseScale : (lowPriority ? baseScale * 0.88f : baseScale * 0.97f));
             label->setColor(isLatest ? (lightSurface() ? accentColor() : secondaryColor()) : logTextColor());
             label->setOpacity(isLatest ? 255 : (lowPriority ? 150 : 232));
@@ -4559,8 +4635,27 @@ finally {
 
     // The tutorial card is a fixed grid of lines, and english was hand-wrapped to it. No
     // other language breaks on the same words, so a translated sentence is re-wrapped here
-    // and each line is then fitted to the card width by the code that draws it.
-    constexpr size_t TUTORIAL_LINE_CHARS = 44;
+    // and each line is then fitted to the card width by the code that draws it. The budget is
+    // counted in tenths of a latin character: a byte count would wrap a cyrillic sentence at
+    // half the length it should, and cyrillic letters are also a little wider than latin ones.
+    constexpr size_t TUTORIAL_LINE_UNITS = 44 * 10;
+
+    size_t tutorialCharUnits(std::string_view word) {
+        size_t units = 0;
+        for (size_t index = 0; index < word.size();) {
+            size_t const width = utf8Width(word[index]);
+            unsigned int codepoint = static_cast<unsigned char>(word[index]);
+            if (width > 1 && index + width <= word.size()) {
+                codepoint = static_cast<unsigned char>(word[index]) & (0xFFu >> (width + 1));
+                for (size_t offset = 1; offset < width; ++offset) {
+                    codepoint = (codepoint << 6) | (static_cast<unsigned char>(word[index + offset]) & 0x3Fu);
+                }
+            }
+            units += (codepoint >= 0x400 && codepoint <= 0x4FF) ? 12 : 10;
+            index += width;
+        }
+        return units;
+    }
 
     std::vector<std::string> wrapTutorialLines(std::string const& sentence) {
         std::vector<std::string> lines;
@@ -4572,7 +4667,8 @@ finally {
                 end = sentence.size();
             }
             auto word = sentence.substr(start, end - start);
-            if (!current.empty() && current.size() + 1 + word.size() > TUTORIAL_LINE_CHARS) {
+            if (!current.empty()
+                && tutorialCharUnits(current) + 10 + tutorialCharUnits(word) > TUTORIAL_LINE_UNITS) {
                 lines.push_back(current);
                 current.clear();
             }
@@ -6118,7 +6214,7 @@ finally {
             m_pageTitleLabel->setString(uiText(tabName(m_activeTab)).c_str());
             // start from the plain size every time, so switching to a shorter page name does
             // not leave the title at the size the previous (longer) name needed
-            m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale() * uiFontCompensation(true));
+            m_pageTitleLabel->setScale(PAGE_TITLE_SCALE * getUIFontScale());
             fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
         }
         if (m_modeTicksPane) { m_modeTicksPane->setVisible(m_activeTab == 3); }
@@ -6389,7 +6485,7 @@ finally {
                 );
                 if (m_tickValueLabels[row]) {
                     int ticks = row == 0 ? shownAll : shownWave;
-                    m_tickValueLabels[row]->setScale(0.62f * getUIFontScale() * uiFontCompensation(true));
+                    m_tickValueLabels[row]->setScale(0.62f * getUIFontScale());
                     m_tickValueLabels[row]->setString(uiText(state.isEnabled ? fmt::format("{}t", ticks).c_str() : "off").c_str());
                     m_tickValueLabels[row]->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
                     fitLabelToWidth(m_tickValueLabels[row], TICK_VALUE_W - 10.f);
@@ -6475,8 +6571,9 @@ finally {
             }
             if (m_stageKeyLabel) {
                 m_stageKeyLabel->setVisible(showStageTab && !isMobileHost());
-                m_stageKeyLabel->setScale(0.58f * getUIFontScale() * uiFontCompensation(false));
-                m_stageKeyLabel->setString(uiText(fmt::format("key {}", stageKeyText(state.stageIndex))).c_str());
+                m_stageKeyLabel->setScale(0.58f * getUIFontScale());
+                auto const keyText = stageKeyText(state.stageIndex);
+                m_stageKeyLabel->setString(uiText(trFormat(tr("key {0}"), keyText)).c_str());
                 fitLabelToWidth(m_stageKeyLabel, stageKeyRect().size.width - 16.f);
             }
 
@@ -6508,7 +6605,7 @@ finally {
                     auto const limitReached = tr("custom stage limit reached");
                     m_stageTimingLabels[2]->setString(uiText(limitReached).c_str());
                 }
-                m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale() * uiFontCompensation(false));
+                m_stageTimingLabels[2]->setScale(0.60f * getUIFontScale());
                 float const hintRight = isMobileHost() ? CONTENT_RIGHT - 22.f : stageKeyRect().getMinX() - 12.f;
                 fitLabelToWidth(m_stageTimingLabels[2], hintRight - (LOG_X + 22.f));
             }
@@ -6541,7 +6638,7 @@ finally {
         int const viewScroll = static_cast<int>(std::lround(m_logViewScroll));
 
         if (m_activityCountLabel) {
-            m_activityCountLabel->setScale(0.62f * getUIFontScale() * uiFontCompensation(false));
+            m_activityCountLabel->setScale(0.62f * getUIFontScale());
             auto entryWord = eventUnit(static_cast<int>(logs.size()));
             std::string countText = fmt::format("/ {} {}", logs.size(), entryWord);
             if (paneScroll > 0) {
@@ -6581,7 +6678,7 @@ finally {
             );
         }
 
-        renderLogRows(m_activityLines, LOG_LINE_COUNT, logs, paneScroll, LOG_WIDTH - 130.f, 0.96f * getUIFontScale() * uiFontCompensation(false), true);
+        renderLogRows(m_activityLines, LOG_LINE_COUNT, logs, paneScroll, LOG_WIDTH - 130.f, 0.96f * getUIFontScale(), true);
         if (logs.empty() && m_activityLines[0]) {
             auto* line = m_activityLines[0];
             fitLogLine(line, "> no activity yet / inputs will appear here", LOG_WIDTH - 130.f);
@@ -6589,7 +6686,7 @@ finally {
         }
 
         if (m_logLayer) {
-            renderLogRows(m_logViewLines, LOG_VIEW_LINE_COUNT, logs, viewScroll, LOG_VIEW_CARD_WIDTH - 70.f, LOG_VIEW_LINE_SCALE * getUIFontScale() * uiFontCompensation(false), true);
+            renderLogRows(m_logViewLines, LOG_VIEW_LINE_COUNT, logs, viewScroll, LOG_VIEW_CARD_WIDTH - 70.f, LOG_VIEW_LINE_SCALE * getUIFontScale(), true);
             if (logs.empty() && m_logViewLines[0]) {
                 auto* line = m_logViewLines[0];
                 fitLogLine(line, "> no activity yet / inputs will appear here", LOG_VIEW_CARD_WIDTH - 70.f);
@@ -7714,7 +7811,7 @@ finally {
             label->setOpacity(isActive ? 255 : 185);
             // this ran after the label was built and threw the font scale away, which is why
             // the tab row never got smaller with the rest of the ui
-            label->setScale(TAB_LABEL_SCALE * getUIFontScale() * uiFontCompensation(true));
+            label->setScale(TAB_LABEL_SCALE * getUIFontScale());
         }
     }
 
@@ -10107,7 +10204,6 @@ finally {
 }
 
 $on_mod(Loaded) {
-
     log::info("afterflow: load start ({})", hostOSName());
 
     constexpr int STAGE_SCHEMA_VERSION = 2;

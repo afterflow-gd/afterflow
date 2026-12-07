@@ -1,10 +1,10 @@
 {
-  "geode": "6.0.0",
+  "geode": "5.11.2",
   "gd": {
-    "win": "2.2091",
-    "mac": "2.2091",
-    "android": "2.2091",
-    "ios": "2.2091"
+    "win": "2.2081",
+    "mac": "2.2081",
+    "android": "2.2081",
+    "ios": "2.2081"
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
@@ -22,7 +22,6 @@
       "resources/afterflow-body.png",
       "resources/afterflow-display.fnt",
       "resources/afterflow-display.png",
-      "resources/afterflow-wide.fnt",
       "resources/afterflow-logo.png",
       "resources/OFL.txt"
     ]

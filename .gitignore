@@ -1,6 +1,7 @@
 # CMake / Geode build trees
 build/
 build-clang/
+build-*/
 
 # Local build logs
 build_clang_*.log
