@@ -1,5 +1,8 @@
 # Afterflow
 
+<a href="#-donate"><img src="https://img.shields.io/badge/donate-Monero%20(XMR)-FF6600?style=for-the-badge&logo=monero&logoColor=white&labelColor=0D1B2A" alt="Donate with Monero"></a>
+<a href="#-donate"><img src="https://img.shields.io/badge/donate-Solana%20(SOL)-9945FF?style=for-the-badge&logo=solana&logoColor=white&labelColor=0D1B2A" alt="Donate with Solana"></a>
+
 by prsevend
 
 a predictive input cheat that fixes your early clicks and makes them accurate.
@@ -125,6 +128,16 @@ the packaged mod ends up in `build-win/` when cross compiling from linux (`build
 ## installation
 
 copy the resulting .geode file into geometry dash's geode/mods folder and restart the game. enable **afterflow** in the geode mod list. the defaults work out of the box so you can rebind the keys in mod settings if you want different ones.
+
+## 💜 Donate
+
+If you enjoy Afterflow and want to support its development, donations are appreciated!
+
+### Monero (XMR)
+`7RAZXVDjHTjXD8UPimfGwz7HzvBYgkmCZSe2tTxEsMEx`
+
+### Solana (SOL)
+`7RAZXVDjHTjXD8UPimfGwz7HzvBYgkmCZSe2tTxEsMEx`
 
 ## credits
 
