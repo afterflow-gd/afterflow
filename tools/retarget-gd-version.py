@@ -1,9 +1,9 @@
 """Retarget mod.json at another Geometry Dash / Geode version.
 
 Geode's CMake refuses to configure when mod.json disagrees with the installed
-SDK, and each GD version has its own SDK line (2.2091 -> Geode 6.x, 2.2081 ->
-Geode 5.x). CI rewrites the two version fields for the extra job instead of
-keeping a second mod.json in the repository.
+SDK, so testing one package against another SDK needs the two version fields
+rewritten in a throwaway checkout. Afterflow ships gd 2.2091 on geode 6 only;
+this is a local helper, and the CMake configure still refuses a geode 5 sdk.
 
 Only the version fields are touched; the source and the settings still have to
 be compatible with that SDK for the build to succeed.

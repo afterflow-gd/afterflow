@@ -120,15 +120,8 @@ namespace {
         return objectType < 64 && ((typeMask >> objectType) & 1);
     }
 
-#ifdef AFTERFLOW_LEGACY_GEODE
-    // the 2.2081 bindings spell the game lists as gd::vector. on android that is the game's own stl
-    // and not the compiler's, so the hooks have to use exactly the type the game declares
-    using GameIntList = gd::vector<int>;
-    using GameObjectList = gd::vector<GameObject*>;
-#else
     using GameIntList = std::vector<int>;
     using GameObjectList = std::vector<GameObject*>;
-#endif
 
     // Finds the first child of the wanted type. This is geode's CCNode::getChildByType(0),
     // but written out so that both SDK lines behave the same: the count and the access have
@@ -2019,15 +2012,9 @@ finally {
         "https://raw.githubusercontent.com/afterflow-gd/afterflow/refs/heads/main/version.txt";
     constexpr char const* RELEASE_URL_PREFIX =
         "https://github.com/afterflow-gd/afterflow/releases/tag/";
-    // the release carries a package per game version, so the update has to pick the one that
-    // matches the game this build was made for
-#if GEODE_COMP_GD_VERSION >= 22091
+    // the release ships one package, for gd 2.2091 on geode 6
     constexpr char const* UPDATE_ASSET_URL =
         "https://github.com/afterflow-gd/afterflow/releases/latest/download/afterflow.prsevend.geode";
-#else
-    constexpr char const* UPDATE_ASSET_URL =
-        "https://github.com/afterflow-gd/afterflow/releases/latest/download/afterflow.prsevend-2.2081.geode";
-#endif
 
     std::string cleanVersion(std::string versionText) {
         auto isWhitespace = [](char character) {
@@ -2260,11 +2247,7 @@ finally {
         say("downloading update from {} (target v{})", assetUrl, latestVersion);
 
         auto request = web::WebRequest();
-#ifdef AFTERFLOW_LEGACY_GEODE
-        request.timeout(std::chrono::seconds(120));
-#else
         request.timeout(asp::Duration::fromSecs(120));
-#endif
         request.onProgress([](web::WebProgress const& progress) {
             size_t downloaded = progress.downloaded();
             size_t total = progress.downloadTotal();
@@ -4989,11 +4972,7 @@ finally {
         void ccTouchCancelled(CCTouch* touch, CCEvent* event) override;
         void registerWithTouchDispatcher() override;
         bool handleScrollWheel(float y);
-#ifdef AFTERFLOW_LEGACY_GEODE
-        void scrollWheel(float y, float x) override;
-#else
         bool scrollWheel(float y, float x) override;
-#endif
 
     private:
         enum class HitTarget {
@@ -7141,17 +7120,9 @@ finally {
         return true;
     }
 
-#ifdef AFTERFLOW_LEGACY_GEODE
-    // geode 5 has no way to tell the game that the wheel event was used, so the panel scroll is
-    // best effort there: the event still reaches the game underneath
-    void AfterflowOverlay::scrollWheel(float y, float) {
-        handleScrollWheel(y);
-    }
-#else
     bool AfterflowOverlay::scrollWheel(float y, float) {
         return handleScrollWheel(y);
     }
-#endif
 
     bool AfterflowOverlay::ccTouchBegan(CCTouch* touch, CCEvent*) {
         if (!touch) {
@@ -8053,11 +8024,7 @@ finally {
 
     void AfterflowOverlay::endTickEdit() {
         if (m_editingRow >= 0 && m_editingRow < 2 && m_tickInputs[m_editingRow]) {
-#ifdef AFTERFLOW_LEGACY_GEODE
-            m_tickInputs[m_editingRow]->defocus();
-#else
             m_tickInputs[m_editingRow]->unfocus();
-#endif
         }
         m_editingRow = -1;
     }
@@ -9041,10 +9008,7 @@ finally {
         //    the ghost never got that boost and had to fake a click instead.
         //  - m_touchedRings, m_hasEverHitRing, m_hasEverJumped and m_touchedCustomRing gate the same
         //    behaviour inside the game, so they are copied as well.
-#ifndef AFTERFLOW_LEGACY_GEODE
-        // the 2.2081 bindings do not expose the used ring set, so that build keeps the old behaviour
         ghostPlayer->m_usedRings = realPlayer->m_usedRings;
-#endif
         ghostPlayer->m_touchedRings = realPlayer->m_touchedRings;
         ghostPlayer->m_hasEverHitRing = realPlayer->m_hasEverHitRing;
         ghostPlayer->m_hasEverJumped = realPlayer->m_hasEverJumped;
@@ -10464,17 +10428,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         forgetPress();
     }
 
-#ifdef AFTERFLOW_LEGACY_GEODE
-    bool init(GJGameLevel* gameLevel, bool useReplay, bool dontCreateObjects) {
-        if (!PlayLayer::init(gameLevel, useReplay, dontCreateObjects)) {
-            return false;
-        }
-#else
     bool init(GJGameLevel* gameLevel, bool dontCreateObjects) {
         if (!PlayLayer::init(gameLevel, dontCreateObjects)) {
             return false;
         }
-#endif
         g_inEditor = false;
         dropGhosts();
         readSettings();

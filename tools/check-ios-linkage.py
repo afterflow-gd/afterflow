@@ -8,7 +8,7 @@ before any mod code runs, which reads exactly like "the game crashes on launch".
 
 Usage:
     python tools/check-ios-linkage.py --geode ci-out/afterflow.prsevend.geode \
-                                      --geode-ios geode-v5.11.2-ios.zip \
+                                      --geode-ios geode-v6.0.0-ios.zip \
                                       --slice afterflow.prsevend.ios.dylib
 
 The Geode iOS archives are published per release at

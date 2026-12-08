@@ -11,7 +11,7 @@ if (APPLE)
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Afterflow VERSION 2.29.4)
+project(Afterflow VERSION 2.29.5)
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
 
@@ -62,24 +62,12 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 # Set up dependencies, resources, and link Geode.
 setup_geode_mod(${PROJECT_NAME})
 
-# The gd 2.2081 target runs on geode 5.x, which has a different text input, scroll, web request and
-# play layer api. The source picks the matching calls through this define, so the same tree builds
-# against both sdk lines.
+# Afterflow ships one package: gd 2.2091 on geode 6 (or newer). The geode 5.11 api split the
+# text input, scroll, web request and play layer calls, and a build made for the other api line
+# cannot even be loaded by the other loader, so a geode 5 sdk is a hard error rather than a
+# second, silently different, binary.
 if (GEODE_VERSION VERSION_LESS 6.0.0)
-    message(STATUS "Afterflow: building against the legacy Geode ${GEODE_VERSION} api")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE AFTERFLOW_LEGACY_GEODE=1)
-
-    # The 2.2081 bindings write the fmod wrappers into the generated source for ios, but nothing
-    # in that file pulls in the fmod header, so the translation unit does not compile there. The
-    # header is force included for the bindings instead.
-    if (TARGET GeodeBindings)
-        if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            target_compile_options(GeodeBindings PRIVATE
-                "SHELL:-Xclang -include -Xclang fmod.hpp")
-        else()
-            target_compile_options(GeodeBindings PRIVATE "/FI\"fmod.hpp\"")
-        endif()
-    endif()
+    message(FATAL_ERROR "Afterflow: requires Geode 6.0.0 or newer, found ${GEODE_VERSION}")
 endif()
 
 if ("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS" OR IOS)

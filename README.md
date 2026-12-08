@@ -111,12 +111,12 @@ Requires `kitty` on Linux/Proton. Native Windows uses PowerShell and needs no se
 
 ## Build
 
-You need Geode SDK 5.11.2, CMake 3.29+ and the 2.2081 bindings. On Windows, use clang-cl (the Visual Studio clang toolset or LLVM) and Ninja for large translation units. If `build/` was previously configured with MSVC, delete it first so CMake picks up clang-cl.
+You need Geode SDK 6.0.0 or newer, CMake 3.29+ and the 2.2091 bindings. On Windows, use clang-cl (the Visual Studio clang toolset or LLVM) and Ninja for large translation units. If `build/` was previously configured with MSVC, delete it first so CMake picks up clang-cl.
 
 ```sh
 # Linux cross compiling a Windows mod
 export GEODE_SDK=/path/to/geode-sdk
-export GEODE_BINDINGS_REPO_PATH=/path/to/geode-bindings   # only needed for the 2.2081 binding fixes
+export GEODE_BINDINGS_REPO_PATH=/path/to/geode-bindings   # only needed to use your own bindings checkout
 geode build -p windows
 
 # Windows (clang-cl + ninja)
