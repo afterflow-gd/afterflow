@@ -1,15 +1,13 @@
 name: Release Afterflow
 
-# Publishes a GitHub release once every platform of every game version has
-# built. The tag is the version: push a tag like 2.29.0 (or v2.29.0) and the
-# workflow builds the packages, merges them per game version and uploads them
-# to the release for that tag.
+# Publishes a GitHub release once every platform has built. The tag is the
+# version: push a tag like 2.29.0 (or v2.29.0) and the workflow builds the
+# packages, merges them and uploads the result to the release for that tag.
 #
-# The asset names matter: the in-game update downloads
-#   releases/latest/download/afterflow.prsevend.geode          (gd 2.2091)
-#   releases/latest/download/afterflow.prsevend-2.2081.geode  (gd 2.2081)
-# so each game version gets its own file inside the same release.
-
+# There is one package per release, for geometry dash 2.2091 on geode 6: the
+# in-game update downloads
+#   releases/latest/download/afterflow.prsevend.geode
+# and every platform binary it carries is built against the same geode api.
 on:
   push:
     tags:
@@ -81,64 +79,11 @@ jobs:
           path: ${{ steps.build.outputs.build-output }}/*.geode
           if-no-files-found: error
 
-  # ------------------------------------------------------------------ 2.2081
-  build-2081:
-    name: ${{ matrix.config.name }} (GD 2.2081)
-    runs-on: ${{ matrix.config.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - name: Windows
-            os: windows-latest
-            id: win
-          - name: macOS
-            os: macos-26-intel
-            id: mac
-          - name: iOS
-            os: macos-26-intel
-            id: ios
-            target: iOS
-          - name: Android32
-            os: ubuntu-latest
-            id: android32
-            target: Android32
-          - name: Android64
-            os: ubuntu-latest
-            id: android64
-            target: Android64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      # Geode refuses to configure when mod.json disagrees with the installed
-      # SDK, so the two version fields are rewritten in the checkout.
-      - name: Retarget mod.json at GD 2.2081 / Geode 5.11.2
-        shell: bash
-        run: python tools/retarget-gd-version.py 2.2081 5.11.2
-
-      - name: Build the mod
-        id: build
-        uses: geode-sdk/build-geode-mod@main
-        with:
-          sdk: 5.11.2
-          cli: latest
-          combine: false
-          target: ${{ matrix.config.target }}
-          configure-args: ${{ matrix.config.configure-args }}
-
-      - name: Upload the GD 2.2081 build
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-2081-${{ matrix.config.id }}
-          path: ${{ steps.build.outputs.build-output }}/*.geode
-          if-no-files-found: error
-
   # ------------------------------------------------------------------ merge
   merge:
     name: Merge the platform packages
     runs-on: ubuntu-latest
-    needs: [build-2091, build-2081]
+    needs: [build-2091]
 
     steps:
       - uses: actions/checkout@v4
@@ -159,26 +104,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          for version in 2091 2081; do
-            args=""
-            for platform in win mac android32 android64 ios; do
-              for mod in $(find "./artifacts/release-$version-$platform" -name '*.geode' -type f 2>/dev/null); do
-                args="$args $mod"
-              done
+          args=""
+          for platform in win mac android32 android64 ios; do
+            for mod in $(find "./artifacts/release-2091-$platform" -name '*.geode' -type f 2>/dev/null); do
+              args="$args $mod"
             done
-            if [ -z "$args" ]; then
-              echo "no package found for $version" >&2
-              exit 1
-            fi
-            echo "Merging $version:$args"
-            geode package merge $args
-            first=$(echo $args | awk '{print $1}')
-            if [ "$version" = "2081" ]; then
-              cp "$first" out/afterflow.prsevend-2.2081.geode
-            else
-              cp "$first" out/afterflow.prsevend.geode
-            fi
           done
+          if [ -z "$args" ]; then
+            echo "no package found" >&2
+            exit 1
+          fi
+          echo "Merging:$args"
+          geode package merge $args
+          first=$(echo $args | awk '{print $1}')
+          cp "$first" out/afterflow.prsevend.geode
           ls -la out/
 
       - name: Verify the packages are readable on ios
@@ -241,8 +180,7 @@ jobs:
             awk '/^# /{ if (seen) exit; seen=1; next } seen { print }' changelog.md
             echo
             echo "**packages**"
-            echo "- \`afterflow.prsevend.geode\` - geometry dash 2.2091 (geode 6)"
-            echo "- \`afterflow.prsevend-2.2081.geode\` - geometry dash 2.2081 (geode 5)"
+            echo "- `afterflow.prsevend.geode` - geometry dash 2.2091 (geode 6 or newer)"
             echo
             echo "**minimum requirements**"
             echo "- os: windows 10/11"
