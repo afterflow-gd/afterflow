@@ -199,6 +199,11 @@ jobs:
           set -euo pipefail
           tag="${{ steps.tag.outputs.tag }}"
 
+          # a fresh runner has no committer identity, and `git tag -a` refuses to create
+          # an annotated tag without one
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
             echo "tag $tag already exists"
           else
