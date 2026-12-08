@@ -804,6 +804,13 @@ namespace {
         return Mod::get()->getSettingValue<bool>("ui-glass");
     }
 
+    // every surface that asks for the translucent glass alphas asks this instead. the shaders are
+    // built one tick after the panel first asks for them, and until they exist a translucent fill
+    // would let the sharp scene behind the panel show straight through - which is what made glass
+    // mode look broken until it was switched to classic and back. the classic alphas are opaque,
+    // so the panel is simply solid for that one frame and then becomes glass
+    bool glassIsLive();
+
     // the panel and the font can be scaled between these two bounds
     constexpr float PANEL_SCALE_MIN = 0.4f;
     constexpr float PANEL_SCALE_MAX = 1.2f;
@@ -3320,47 +3327,13 @@ finally {
         "  gl_FragColor = vec4(u_tint * shade, texel.a);\n"
         "}\n";
 
-    // compiles the same sources straight through gl so a failure in the game logs why it failed
-    void logLogoShaderDiagnostics() {
-        auto const* version = reinterpret_cast<char const*>(glGetString(GL_VERSION));
-        auto const* glsl = reinterpret_cast<char const*>(glGetString(0x8B8C));
-        log::warn("afterflow: logo diag gl={} glsl={}", version ? version : "?", glsl ? glsl : "?");
+    // building the program is queued onto a main thread tick and never done from a constructor:
+    // the logo is built while the deck is, which on a launch lands at the end of the loading bar
+    bool g_logoShaderBuilt = false;
+    bool g_logoShaderRequested = false;
 
-        auto compile = [](GLenum type, char const* source, char const* label) -> GLuint {
-            GLuint shader = glCreateShader(type);
-            GLchar const* sources[1] = { source };
-            glShaderSource(shader, 1, sources, nullptr);
-            glCompileShader(shader);
-            GLint status = 0;
-            glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
-            char info[1024] = {};
-            glGetShaderInfoLog(shader, sizeof(info) - 1, nullptr, info);
-            log::warn("afterflow: logo diag {} compile={} {}", label, status, info);
-            return status != 0 ? shader : 0;
-        };
-
-        GLuint const vertexShader = compile(GL_VERTEX_SHADER, LOGO_VERTEX, "vertex");
-        GLuint const fragmentShader = compile(GL_FRAGMENT_SHADER, LOGO_FRAGMENT, "fragment");
-        if (vertexShader == 0 || fragmentShader == 0) {
-            return;
-        }
-
-        GLuint const program = glCreateProgram();
-        glAttachShader(program, vertexShader);
-        glAttachShader(program, fragmentShader);
-        glBindAttribLocation(program, kCCVertexAttrib_Position, kCCAttributeNamePosition);
-        glBindAttribLocation(program, kCCVertexAttrib_TexCoords, kCCAttributeNameTexCoord);
-        glBindAttribLocation(program, kCCVertexAttrib_Color, kCCAttributeNameColor);
-        glLinkProgram(program);
-        GLint linked = 0;
-        glGetProgramiv(program, GL_LINK_STATUS, &linked);
-        char info[1024] = {};
-        glGetProgramInfoLog(program, sizeof(info) - 1, nullptr, info);
-        log::warn("afterflow: logo diag link={} {} tint={}", linked, info, glGetUniformLocation(program, "u_tint"));
-        glDeleteProgram(program);
-        glDeleteShader(vertexShader);
-        glDeleteShader(fragmentShader);
-    }
+    bool logoShaderReady();
+    void requestLogoShader();
 
     CCGLProgram* logoShader() {
         static CCGLProgram* program = nullptr;
@@ -3382,17 +3355,31 @@ finally {
         if (linked) {
             candidate->use();
             candidate->updateUniforms();
-            GLint const tint = candidate->getUniformLocationForName("u_tint");
-            if (tint >= 0) {
-                program = candidate;
-                program->retain();
-                return program;
-            }
+            // a linked program keeps every uniform it declares, active or not, so the tint one is
+            // always there to set; a link failure keeps the stock colours
+            program = candidate;
+            program->retain();
+            candidate->release();
+            return program;
         }
         log::warn("afterflow: logo tint shader unavailable, keeping the stock logo colors");
-        logLogoShaderDiagnostics();
         candidate->release();
         return nullptr;
+    }
+
+    bool logoShaderReady() {
+        return g_logoShaderBuilt;
+    }
+
+    void requestLogoShader() {
+        if (g_logoShaderRequested || g_logoShaderBuilt) {
+            return;
+        }
+        g_logoShaderRequested = true;
+        Loader::get()->queueInMainThread([] {
+            logoShader();
+            g_logoShaderBuilt = true;
+        });
     }
 
     // CCSprite that recolors the logo art to the theme accent every frame it draws.
@@ -3412,23 +3399,36 @@ finally {
             if (!CCSprite::initWithFile("afterflow-logo.png"_spr)) {
                 return false;
             }
-            if (auto* program = logoShader()) {
-                GLint const location = program->getUniformLocationForName("u_tint");
-                if (location >= 0) {
-                    setShaderProgram(program);
-                    m_tintLocation = location;
-                }
-            }
+            // the tint program is not built here. this node is constructed while the deck is being
+            // built, which on a launch is right as the menu comes up, and compiling a shader in
+            // that window is what has taken ios down before; a main thread tick builds it and the
+            // logo keeps the stock colours for the frame or two until then (see ensureLogoShader)
+            requestLogoShader();
             return true;
         }
 
+        void onEnter() override {
+            CCSprite::onEnter();
+            if (!m_hasShader && logoShaderReady()) {
+                adoptLogoShader();
+            }
+        }
+
+        bool adoptsReadyShader() const {
+            return !m_hasShader && logoShaderReady();
+        }
+
         void draw() override {
+            // a tick may have finished the program since onEnter
+            if (adoptsReadyShader()) {
+                adoptLogoShader();
+            }
             // the custom tint shader does not link on every driver, so recolor through the
             // sprite's own vertex colour instead: same result, no shader needed
-            if (themeKeepsStockLogo()) {
+            if (themeKeepsStockLogo() || !m_hasShader) {
                 // white keeps the stock art of the logo
                 setColor(ccColor3B(255, 255, 255));
-                if (m_pShaderProgram && m_tintLocation >= 0) {
+                if (m_hasShader && m_pShaderProgram && m_tintLocation >= 0) {
                     // the shader paints the mark with its own tint uniform, so it needs the
                     // stock color as well
                     GLfloat stock[3] = { 1.f, 1.f, 1.f };
@@ -3443,6 +3443,17 @@ finally {
         }
 
     private:
+        void adoptLogoShader() {
+            auto* program = logoShader();
+            if (!program) {
+                return;
+            }
+            setShaderProgram(program);
+            m_tintLocation = program->getUniformLocationForName("u_tint");
+            m_hasShader = true;
+        }
+
+        bool m_hasShader = false;
         GLint m_tintLocation = -1;
     };
 
@@ -3596,6 +3607,9 @@ finally {
         GLuint g_lensProgram = 0;
         GLuint g_blurProgram = 0;
         bool g_programsFailed = false;
+        bool g_programsRequested = false; // a main thread tick was already asked to compile them
+        bool g_wantsBackdrop = false; // a backdrop was asked for and is waiting on the programs
+        CCNode* g_backdropHidden = nullptr; // the node the waiting request has to hide while it grabs
         CCRenderTexture* g_backdrop = nullptr; // retained, blurred backdrop
 
         char const* const BLUR_VERTEX =
@@ -3731,6 +3745,25 @@ finally {
             return program;
         }
 
+        bool ensurePrograms();
+
+        // compiling a program is only ever done from a main thread tick (see requestPrograms):
+        // drawing asks this, so a build that happens mid-layout can never compile anything
+        bool programsReady() {
+            return g_lensProgram != 0 && g_blurProgram != 0;
+        }
+
+        // the cost is paid one tick after whatever wanted the glass, never inside a draw or a layout
+        void requestPrograms() {
+            if (programsReady() || g_programsRequested || g_programsFailed) {
+                return;
+            }
+            g_programsRequested = true;
+            Loader::get()->queueInMainThread([] {
+                ensurePrograms();
+            });
+        }
+
         bool ensurePrograms() {
             if (g_lensProgram && g_blurProgram) {
                 return true;
@@ -3824,10 +3857,34 @@ finally {
             if (current) {
                 keepBackdrop(current);
             }
+            // the programs and the backdrop are both born on a tick now, so whoever asked last
+            // gets served on the first frame after them (see requestPrograms)
+            if (g_wantsBackdrop && programsReady()) {
+                g_wantsBackdrop = false;
+                captureBackdrop(g_backdropHidden);
+            }
         }
 
         bool ready() {
-            return g_backdrop && ensurePrograms();
+            return g_backdrop && programsReady();
+        }
+
+        // ask for a backdrop on the next main thread tick: grabbing one mid-callback visits the
+        // whole scene, so it is done from a tick of its own and never from inside a layout
+        void requestBackdrop(CCNode* hidden) {
+            g_wantsBackdrop = true;
+            g_backdropHidden = hidden;
+            requestPrograms();
+        }
+
+        // once the programs exist a backdrop can be grabbed straight away (the panel has to be
+        // solid on the frame it opens); before that it waits for the tick that builds them
+        void captureBackdropWhenReady(CCNode* hidden) {
+            if (programsReady()) {
+                captureBackdrop(hidden);
+                return;
+            }
+            requestBackdrop(hidden);
         }
 
         // liquid press: the control under the finger squashes wide and springs back with a little wobble
@@ -4091,6 +4148,10 @@ finally {
         }
     }
 
+    bool glassIsLive() {
+        return getUIGlass() && glass::programsReady();
+    }
+
     // every translucent surface goes through here: glass when the style is on and its shaders are live,
     // per-shape polygon glass when they are not, and the classic flat fill otherwise
     void drawCurvedRect(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth, float floorAmount = -1.f) {
@@ -4098,7 +4159,11 @@ finally {
             drawCurvedRectFlat(node, rect, radius, fill, border, borderWidth);
             return;
         }
-        if (!getUIGlass() || !glass::ensurePrograms()) {
+        // the programs are never compiled here: a shader that builds while a node is being laid out
+        // (the deck is built on the first scene of a launch) used to be able to take the whole game
+        // down on ios, and the flat style is drawn until a main thread tick has built them instead,
+        // see glass::requestPrograms
+        if (!getUIGlass() || !glass::programsReady()) {
             drawCurvedRectFlat(node, rect, radius, fill, border, borderWidth);
             return;
         }
@@ -5166,6 +5231,7 @@ finally {
         float m_deckScale = 1.f;
         float m_launcherScale = 1.f;
         bool m_isOpen = false;
+        bool m_glassSurfacePainted = false; // the deck on screen has the glass alphas
         bool m_popupHidden = false;
         bool m_didPauseForPanel = false;
         bool m_isDraggingLauncher = false;
@@ -5386,7 +5452,7 @@ finally {
         m_deck->addChild(m_shell, 1);
         // the shadow stays under the frosted backdrop so it never tints the glass itself
         drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
-        if (getUIGlass()) {
+        if (glassIsLive()) {
             // primary glass: the panel itself, tinted dark enough for text; secondary glass: the lighter content card
             // frosted, but solid enough that whatever is behind cannot wash out the text
             drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 198), color4(255, 255, 255, 80), 1.f);
@@ -5422,10 +5488,13 @@ finally {
         m_statusBeacon = makeDrawNode();
         m_deck->addChild(m_statusBeacon, 2);
 
+        // a label the font could not build comes back empty, so every one of them is checked here
         m_statusLabel = makeLabel(tr("buffer on"), false, 0.68f, lightSurface() ? softTextColor() : secondaryColor());
-        m_statusLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_statusLabel->setPosition(CCPoint(CONTENT_RIGHT - 170.f, HEADER_Y));
-        m_deck->addChild(m_statusLabel, 3);
+        if (m_statusLabel) {
+            m_statusLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_statusLabel->setPosition(CCPoint(CONTENT_RIGHT - 170.f, HEADER_Y));
+            m_deck->addChild(m_statusLabel, 3);
+        }
 
         m_dismissButton = makeDeckButton(
             m_deck,
@@ -5440,15 +5509,19 @@ finally {
         m_deck->addChild(m_logHighlight, 1);
 
         m_activityLabel = makeLabel("log", true, 0.68f, logTextColor());
-        m_activityLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_activityLabel->setPosition(CCPoint(LOG_X + 22.f, LOG_HEADER_Y));
-        m_deck->addChild(m_activityLabel, 3);
-
-        float activityWidth = m_activityLabel->getContentSize().width * m_activityLabel->getScale();
+        float activityWidth = 0.f;
+        if (m_activityLabel) {
+            m_activityLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_activityLabel->setPosition(CCPoint(LOG_X + 22.f, LOG_HEADER_Y));
+            m_deck->addChild(m_activityLabel, 3);
+            activityWidth = m_activityLabel->getContentSize().width * m_activityLabel->getScale();
+        }
         m_activityCountLabel = makeLabel(fmt::format("/ 0 {}", eventUnit(0)), false, 0.62f, softTextColor());
-        m_activityCountLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_activityCountLabel->setPosition(CCPoint(LOG_X + 22.f + activityWidth + 10.f, LOG_HEADER_Y));
-        m_deck->addChild(m_activityCountLabel, 3);
+        if (m_activityCountLabel) {
+            m_activityCountLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_activityCountLabel->setPosition(CCPoint(LOG_X + 22.f + activityWidth + 10.f, LOG_HEADER_Y));
+            m_deck->addChild(m_activityCountLabel, 3);
+        }
 
         m_copyButton = makeDeckButton(
             m_deck,
@@ -5469,6 +5542,9 @@ finally {
 
         for (int index = 0; index < LOG_LINE_COUNT; ++index) {
             auto* line = makeLabel("", false, 0.96f, logTextColor());
+            if (!line) {
+                continue;
+            }
             line->setAnchorPoint(CCPoint(0.f, 0.5f));
             line->setPosition(CCPoint(LOG_X + 22.f, LOG_LINE_START_Y - static_cast<float>(index) * LOG_LINE_STEP));
             m_deck->addChild(line, 3);
@@ -5476,19 +5552,25 @@ finally {
         }
 
         m_stageNameLabel = makeLabel(tr("tight"), true, 0.62f, onSurfaceStrong());
-        m_stageNameLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_stageNameLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_NAME_Y));
-        m_deck->addChild(m_stageNameLabel, 3);
+        if (m_stageNameLabel) {
+            m_stageNameLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_stageNameLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_NAME_Y));
+            m_deck->addChild(m_stageNameLabel, 3);
+        }
 
         m_stageIndexLabel = makeLabel("01/08", true, 0.58f, accentColor());
-        m_stageIndexLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
-        m_stageIndexLabel->setPosition(CCPoint(CONTENT_RIGHT - 22.f, STAGE_NAME_Y));
-        m_deck->addChild(m_stageIndexLabel, 3);
+        if (m_stageIndexLabel) {
+            m_stageIndexLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
+            m_stageIndexLabel->setPosition(CCPoint(CONTENT_RIGHT - 22.f, STAGE_NAME_Y));
+            m_deck->addChild(m_stageIndexLabel, 3);
+        }
 
         m_stageDescriptionLabel = makeLabel("", false, 0.74f, softTextColor());
-        m_stageDescriptionLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_stageDescriptionLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_META_Y));
-        m_deck->addChild(m_stageDescriptionLabel, 3);
+        if (m_stageDescriptionLabel) {
+            m_stageDescriptionLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_stageDescriptionLabel->setPosition(CCPoint(LOG_X + 22.f, STAGE_META_Y));
+            m_deck->addChild(m_stageDescriptionLabel, 3);
+        }
 
         m_stageTrack = makeDrawNode();
         m_deck->addChild(m_stageTrack, 1);
@@ -5582,18 +5664,22 @@ finally {
         }
 
         m_settingsHeaderLabel = makeLabel("appearance", true, 0.58f, faintTextColor());
-        m_settingsHeaderLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_settingsHeaderLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
-        m_deck->addChild(m_settingsHeaderLabel, 3);
+        if (m_settingsHeaderLabel) {
+            m_settingsHeaderLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_settingsHeaderLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
+            m_deck->addChild(m_settingsHeaderLabel, 3);
+        }
 
         // every page carries the same title in the same spot, and it is a small caption
         // rather than a second heading: the tab bar above already shows the same word, so
         // the title only has to name the page without competing with the highlight pill
         m_pageTitleLabel = makeLabel("log", true, PAGE_TITLE_SCALE, faintTextColor());
-        m_pageTitleLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
-        m_pageTitleLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
-        fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
-        m_deck->addChild(m_pageTitleLabel, 3);
+        if (m_pageTitleLabel) {
+            m_pageTitleLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            m_pageTitleLabel->setPosition(CCPoint(LOG_X + 22.f, SETTINGS_HEADER_Y));
+            fitLabelToWidth(m_pageTitleLabel, TAB_IND_WIDTH);
+            m_deck->addChild(m_pageTitleLabel, 3);
+        }
 
         m_settingsBar = makeDrawNode();
         m_deck->addChild(m_settingsBar, 1);
@@ -5682,9 +5768,11 @@ finally {
         m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, true);
 
         m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
-        m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
-        m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT - 18.f, CONFIG_BUTTON_Y));
-        m_deck->addChild(m_configStatusLabel, 3);
+        if (m_configStatusLabel) {
+            m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
+            m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT - 18.f, CONFIG_BUTTON_Y));
+            m_deck->addChild(m_configStatusLabel, 3);
+        }
 
         m_modeTicksPane = CCNode::create();
         m_modeTicksPane->setPosition(CCPoint(0.f, 0.f));
@@ -5812,6 +5900,8 @@ finally {
 
         applyTab();
         buildTutorialLayer();
+        // recorded here, not by the caller: every surface above chose its alphas from this
+        m_glassSurfacePainted = glassIsLive();
     }
 
     void AfterflowOverlay::rebuildDeck() {
@@ -5935,7 +6025,7 @@ finally {
             // in glass mode the sheet keeps some of the frosted backdrop, so the shade stays light
             shade->drawRect(
                 CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT),
-                color4(4, 5, 8, getUIGlass() ? 120 : 196),
+                color4(4, 5, 8, glassIsLive() ? 120 : 196),
                 0.f,
                 color4(0, 0, 0, 0)
             );
@@ -5959,7 +6049,7 @@ finally {
         }
 
         if (auto* back = makeDrawNode()) {
-            if (getUIGlass()) {
+            if (glassIsLive()) {
                 // the credits sheet is glass as well, so the deck stays visible through it
                 drawCurvedRect(
                     back,
@@ -6864,7 +6954,9 @@ finally {
         }
         pauseForPanel();
         layout();
-        glass::captureBackdrop(this);
+        // the first open of a launch has no backdrop yet and no shaders either, so it is asked for
+        // and built on a tick; every open after that grabs it here and the panel is glass at once
+        glass::captureBackdropWhenReady(this);
         refresh();
         schedule(schedule_selector(AfterflowOverlay::tickRefresh), 0.2f);
         schedule(schedule_selector(AfterflowOverlay::animTick));
@@ -7894,6 +7986,12 @@ finally {
         dt = std::min(dt, 0.05f);
 
         if (getUIGlass()) {
+            glass::requestPrograms();
+            // the deck is drawn with the classic alphas until the shaders exist, so the surface
+            // that picked those is rebuilt the moment they arrive and the panel turns to glass
+            if (glassIsLive() && !m_glassSurfacePainted) {
+                rebuildDeck();
+            }
             glass::step(std::min(dt, 1.f / 60.f));
             if (!isMobileHost() && m_deck) {
                 glass::steerLight(
@@ -8272,9 +8370,10 @@ finally {
             else if (cell == 3) {
                 bool const glassOn = !getUIGlass();
                 Mod::get()->setSettingValue<bool>("ui-glass", glassOn);
-                // the backdrop must exist before any glass surface first draws through it
+                // the backdrop must exist before any glass surface first draws through it; the
+                // programs and the backdrop are both built on a tick, so the deck draws flat until then
                 if (glassOn) {
-                    glass::captureBackdrop(this);
+                    glass::captureBackdropWhenReady(this);
                 }
                 rebuildDeck();
             }
@@ -10315,7 +10414,9 @@ $on_mod(Loaded) {
             overlay->rebuildDeck();
         }
         if (glassOn) {
-            glass::captureBackdrop(overlay);
+            // a setting change is not a place to compile a shader either: without the programs the
+            // backdrop waits for the tick that builds them, with them it is grabbed here
+            glass::captureBackdropWhenReady(overlay);
         }
     });
     (void)primaryColorListener;
