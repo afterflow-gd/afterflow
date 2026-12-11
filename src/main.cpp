@@ -467,7 +467,6 @@ namespace {
         int rapidInputTicks = 0;
 
         bool smartEnabled = true;
-        bool consoleEnabled = false;
         double budgetMilliseconds = 6.0;
         bool practiceModeOnly = true;
         int groundHorizonTicks = 130;
@@ -568,7 +567,6 @@ namespace {
         bool isProbing = false;
         bool driftCheckEnabled = false;
         std::vector<CCPoint>* recordedPath = nullptr;
-        bool showPathEnabled = false;
         CCDrawNode* pathDrawNode = nullptr;
         int pathHoldUntilTick = 0;
 
@@ -1086,7 +1084,6 @@ namespace {
             { "log tab", "pestaña de registro", "tab nhật ký", "вкладка журнала" },
             { "a live feed of what afterflow is doing: stage changes, predictions and update checks.", "un feed en vivo de lo que hace afterflow: cambios de etapa, predicciones y comprobaciones de actualización.", "luồng trực tiếp về những gì afterflow đang làm: đổi giai đoạn, dự đoán và kiểm tra cập nhật.", "живая лента того, что делает afterflow: смена ступеней, предсказания и проверки обновлений." },
             { "copy puts the whole log on your clipboard.", "copiar pone todo el registro en tu portapapeles.", "sao chép đưa toàn bộ nhật ký vào bộ nhớ tạm.", "копия отправляет весь журнал в буфер обмена." },
-            { "the chips at the bottom show which extras are on: console, wave and path.", "las etiquetas de abajo muestran qué extras están activos: consola, onda y ruta.", "các nhãn ở dưới cho biết tiện ích nào đang bật: console, sóng và đường dẫn.", "метки внизу показывают, какие дополнения включены: консоль, волна и путь." },
             { "terminal opens the log in its own window.", "terminal abre el registro en su propia ventana.", "terminal mở nhật ký trong cửa sổ riêng.", "терминал открывает журнал в отдельном окне." },
             { "stage tab", "pestaña de etapas", "tab giai đoạn", "вкладка ступеней" },
             { "a stage is how far afterflow may delay a click to fix it.", "una etapa es cuánto puede retrasar afterflow un clic para corregirlo.", "giai đoạn là mức afterflow có thể trì hoãn một cú nhấn để sửa nó.", "ступень — это насколько afterflow может задержать нажатие, чтобы исправить его." },
@@ -3060,8 +3057,6 @@ finally {
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
-        state.consoleEnabled = false;
-        state.showPathEnabled = false;
     }
 
     void clickBudget() {
@@ -3259,12 +3254,6 @@ finally {
     constexpr float CONFIG_BUTTON_GAP = 10.f;
     constexpr float CONFIG_EXPORT_X = CONFIG_BUTTON_X + CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP;
 
-    constexpr int CHIP_COUNT = 3;
-    constexpr float CHIP_WIDTH = 118.f;
-    constexpr float CHIP_HEIGHT = 30.f;
-    constexpr float CHIP_GAP = 3.f;
-    constexpr float CHIP_Y = 22.f;
-    constexpr float CHIP_X = MARGIN;
     constexpr float TERMINAL_Y = 22.f;
     constexpr float TERMINAL_WIDTH = 118.f;
     constexpr float TERMINAL_HEIGHT = 30.f;
@@ -3797,9 +3786,13 @@ finally {
         bool g_programsFailed = false;
         std::chrono::steady_clock::time_point g_lastProgramFailure{};
         bool g_programsRequested = false; // a main thread tick was already asked to compile them
-        bool g_wantsBackdrop = false; // a backdrop was asked for and is waiting on the programs
+        bool g_wantsBackdrop = false; // a backdrop was asked for and is still missing
         CCNode* g_backdropHidden = nullptr; // the node the waiting request has to hide while it grabs
         CCRenderTexture* g_backdrop = nullptr; // retained, blurred backdrop
+        // what the deck on screen was built with. the glass surfaces only smooth into the
+        // frosted look once a backdrop exists, so the deck is rebuilt on the tick one arrives
+        bool g_paintedGlass = false;
+        bool g_paintedBackdrop = false;
 
         char const* const BLUR_VERTEX =
             "attribute vec4 a_position;\n"
@@ -3942,15 +3935,17 @@ finally {
             return g_lensProgram != 0 && g_blurProgram != 0;
         }
 
-        // the cost is paid one tick after whatever wanted the glass, never inside a draw or a layout
-        void requestPrograms() {
+        // the cost is paid one tick after whatever wanted the glass, never inside a draw or a layout.
+        // retryNow is for the panel opening: a throttled retry would otherwise leave the
+        // first open of the session flat for up to 15s, so the open itself is the retry
+        void requestPrograms(bool retryNow = false) {
             if (programsReady() || g_programsRequested) {
                 return;
             }
             if (g_programsFailed) {
                 // a transient failure (driver reset, OOM during a level load) must not
                 // pin glass off for the whole session: retry, throttled to 15s
-                if (std::chrono::steady_clock::now() - g_lastProgramFailure < std::chrono::seconds(15)) {
+                if (!retryNow && std::chrono::steady_clock::now() - g_lastProgramFailure < std::chrono::seconds(15)) {
                     return;
                 }
                 g_programsFailed = false;
@@ -4032,10 +4027,10 @@ finally {
 
         // snapshot everything except `hidden`, then blur it (DOWNSCALE, BLUR_ITERATIONS x horizontal + vertical)
         void captureBackdrop(CCNode* hidden) {
-            if (!getUIGlass()) {
-                return;
-            }
             auto* scene = CCDirector::get()->getRunningScene();
+            // this only ever runs from a main thread tick or an explicit user action, never from
+            // a draw: ensurePrograms here is what turns a failed build into a served request
+            // instead of one that waits forever on a program that will never arrive
             if (!scene || !ensurePrograms()) {
                 return;
             }
@@ -4066,8 +4061,9 @@ finally {
             if (current) {
                 keepBackdrop(current);
             }
-            // the programs and the backdrop are both born on a tick now, so whoever asked last
-            // gets served on the first frame after them (see requestPrograms)
+            // whoever asked is served. when this runs from a main thread tick the programs
+            // already exist, so this is one nested capture (it returns before waking itself);
+            // when ensurePrograms built them just now it waits for the next tick instead
             if (g_wantsBackdrop && programsReady()) {
                 g_wantsBackdrop = false;
                 captureBackdrop(g_backdropHidden);
@@ -4078,17 +4074,66 @@ finally {
             return g_backdrop && programsReady();
         }
 
+        bool hasBackdrop() {
+            return g_backdrop != nullptr;
+        }
+
+        // the deck remembers what its surfaces were built with (see buildDeck)
+        void notePainted(bool glassPainted, bool backdropPainted) {
+            g_paintedGlass = glassPainted;
+            g_paintedBackdrop = backdropPainted;
+        }
+
+        // true when the deck on screen asked for the frosted surfaces and a backdrop has
+        // arrived since. before this, the deck was only rebuilt when the shaders arrived:
+        // a render texture that failed to allocate on the open frame left it flat for good
+        bool surfaceNeedsRebuild() {
+            return getUIGlass() && programsReady() && g_paintedGlass && !g_paintedBackdrop && g_backdrop;
+        }
+
         // ask for a backdrop on the next main thread tick: grabbing one mid-callback visits the
-        // whole scene, so it is done from a tick of its own and never from inside a layout
+        // whole scene, so it is done from a tick of its own and never from inside a layout.
+        // The programs are asked for with retryNow: they are what the backdrop was short of.
         void requestBackdrop(CCNode* hidden) {
             g_wantsBackdrop = true;
             g_backdropHidden = hidden;
-            requestPrograms();
+            requestPrograms(true);
         }
 
         // once the programs exist a backdrop can be grabbed straight away (the panel has to be
-        // solid on the frame it opens); before that it waits for the tick that builds them
+        // solid on the frame it opens); before that it waits for the tick that builds them.
+        // An ask that is already waiting is not lost to a capture that cannot get a texture
+        // foreground return after the app was suspended (iOS/Android may have dropped
+        // the GL context): every program handle and the backdrop texture are suspect.
+        // Drop them all so the next request rebuilds and recaptures cleanly instead of
+        // binding dead handles every frame (visible as stutter with the panel open).
+        void invalidateGlass() {
+            if (g_lensProgram) {
+                glDeleteProgram(g_lensProgram);
+                g_lensProgram = 0;
+            }
+            if (g_blurProgram) {
+                glDeleteProgram(g_blurProgram);
+                g_blurProgram = 0;
+            }
+            g_programsFailed = false;
+            g_programsRequested = false;
+            g_wantsBackdrop = false;
+            g_backdropHidden = nullptr;
+            g_paintedGlass = false;
+            g_paintedBackdrop = false;
+            keepBackdrop(nullptr);
+        }
+
         void captureBackdropWhenReady(CCNode* hidden) {
+            if (!getUIGlass()) {
+                return;
+            }
+            if (g_wantsBackdrop) {
+                g_backdropHidden = hidden;
+                requestPrograms(true);
+                return;
+            }
             if (programsReady()) {
                 captureBackdrop(hidden);
                 return;
@@ -4461,18 +4506,6 @@ finally {
             slot.size.width,
             STAGE_CELL_HEIGHT
         );
-    }
-
-    CCRect chipRect(int index) {
-        return CCRect(CHIP_X + static_cast<float>(index) * (CHIP_WIDTH + CHIP_GAP), CHIP_Y, CHIP_WIDTH, CHIP_HEIGHT);
-    }
-
-    std::string chipName(int index) {
-        static char const* names[CHIP_COUNT] = { "console", "wave", "path" };
-        if (index < 0 || index >= CHIP_COUNT) {
-            return {};
-        }
-        return tr(names[index]);
     }
 
     CCRect tabSlotRect(int index) {
@@ -5077,7 +5110,6 @@ finally {
         auto logSentences = std::vector<std::string>{
             "a live feed of what afterflow is doing: stage changes, predictions and update checks.",
             "copy puts the whole log on your clipboard.",
-            "the chips at the bottom show which extras are on: console, wave and path.",
         };
         if (!mobile) {
             logSentences.push_back("terminal opens the log in its own window.");
@@ -5243,7 +5275,6 @@ finally {
             Terminal,
             StageSlot,
             Tab,
-            Chip,
             Theme,
             SettingsRow,
             SettingsStep,
@@ -5269,7 +5300,6 @@ finally {
 
         void buildDeck();
         void applyTab();
-        void applyChip();
         void applyTheme(int index);
         void buildCreditsLayer();
         void closeCreditsLayer();
@@ -5454,8 +5484,6 @@ finally {
         bool m_tabDragActive = false;
         float m_tabDragStartX = 0.f;
         float m_tabDragX = 0.f;
-        CCDrawNode* m_chipBar = nullptr;
-        CCLabelBMFont* m_chipLabels[CHIP_COUNT] = {};
         CCNode* m_stageBackButton = nullptr;
         CCNode* m_stageForwardButton = nullptr;
         CCNode* m_copyButton = nullptr;
@@ -5469,6 +5497,8 @@ finally {
         float m_launcherScale = 1.f;
         bool m_isOpen = false;
         bool m_glassSurfacePainted = false; // the deck on screen has the glass alphas
+        bool m_glassBackdropPainted = false; // a backdrop existed when the deck was built
+        float m_backdropRetryTimer = 0.f;
         bool m_popupHidden = false;
         CCSize m_lastLayoutWinSize = CCSize(0.f, 0.f);
         bool m_didPauseForPanel = false;
@@ -5608,7 +5638,6 @@ finally {
         m_toolsPane = nullptr;
         m_modesWaveLabel = nullptr;
         m_modesStageLabel = nullptr;
-        m_chipBar = nullptr;
         m_stageBackButton = nullptr;
         m_stageForwardButton = nullptr;
         m_copyButton = nullptr;
@@ -5655,7 +5684,6 @@ finally {
         m_customAddLabel = nullptr;
         m_customRemoveLabel = nullptr;
         for (int index = 0; index < TAB_COUNT; ++index) { m_tabLabels[index] = nullptr; }
-        for (int index = 0; index < CHIP_COUNT; ++index) { m_chipLabels[index] = nullptr; }
         for (int index = 0; index < 4; ++index) {
             m_stageTimingLabels[index] = nullptr;
             m_modesNameLabels[index] = nullptr;
@@ -5698,7 +5726,12 @@ finally {
         m_deck->addChild(m_shell, 1);
         // the shadow stays under the frosted backdrop so it never tints the glass itself
         drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
-        if (glassIsLive()) {
+        // the translucent glass alphas need a backdrop behind them, or the sharp scene shows
+        // straight through the panel. so the shell is frosted as soon as the shaders exist and
+        // the backdrop is there or on its way; it only stays with the classic alphas when the
+        // backdrop really cannot be had (see glass::surfaceNeedsRebuild for the rebuild)
+        bool const frostedShell = getUIGlass() && glass::programsReady();
+        if (frostedShell) {
             // primary glass: the panel itself, tinted dark enough for text; secondary glass: the lighter content card
             // frosted, but solid enough that whatever is behind cannot wash out the text
             drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 198), color4(255, 255, 255, 80), 1.f);
@@ -5708,6 +5741,7 @@ finally {
             drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 252), panelTint(26), 1.f);
             drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(surface, 255), panelTint(18), 1.f);
         }
+        glass::notePainted(frostedShell, glass::hasBackdrop());
 
         m_tabBar = makeDrawNode();
         m_deck->addChild(m_tabBar, 2);
@@ -5786,25 +5820,8 @@ finally {
             }
         }
 
-        // the strip under the card: status chips on the left, the terminal shortcut
-        // on the right. both were scaffolded (rects, drawing, hit targets) but never
-        // built, which left the tutorial and the terminal-enabled setting promising
-        // controls that were not on screen
-        m_chipBar = makeDrawNode();
-        if (m_chipBar) {
-            m_deck->addChild(m_chipBar, 1);
-        }
-        for (int index = 0; index < CHIP_COUNT; ++index) {
-            auto cell = chipRect(index);
-            if (auto* label = makeLabel(chipName(index), false, 0.5f, softTextColor())) {
-                fitLabelToWidth(label, CHIP_WIDTH - 34.f);
-                label->setAnchorPoint(CCPoint(0.f, 0.5f));
-                label->setPosition(CCPoint(cell.getMinX() + 24.f, cell.getMidY()));
-                m_deck->addChild(label, 3);
-                m_chipLabels[index] = label;
-            }
-        }
-        applyChip();
+        // the strip under the card: the terminal shortcut on the right. the left half of
+        // the strip is deliberately empty now that the status chips are gone
         if (!isMobileHost()) {
             m_terminalButton = makeDeckButton(
                 m_deck,
@@ -6176,8 +6193,11 @@ finally {
 
         applyTab();
         buildTutorialLayer();
-        // recorded here, not by the caller: every surface above chose its alphas from this
+        // recorded here, not by the caller: every surface above chose its alphas from this.
+        // the backdrop is part of it, because surfaces that asked for glass still draw flat
+        // until one exists, and the tick rebuilds the deck when one arrives
         m_glassSurfacePainted = glassIsLive();
+        m_glassBackdropPainted = glass::hasBackdrop();
     }
 
     void AfterflowOverlay::rebuildDeck() {
@@ -6208,6 +6228,12 @@ finally {
         }
         if (m_isOpen) {
             m_deck->setVisible(true);
+        }
+        // a credits sheet built flat is rebuilt frosted once its backdrop lands
+        if (glass::surfaceNeedsRebuild() && wasCreditsOpen) {
+            glass::notePainted(m_glassSurfacePainted, m_glassBackdropPainted);
+            closeCreditsLayer();
+            buildCreditsLayer();
         }
     }
 
@@ -6348,11 +6374,12 @@ finally {
         m_creditsLayer->setContentSize(CCSize(DECK_WIDTH, DECK_HEIGHT));
         m_deck->addChild(m_creditsLayer, 40);
 
+        bool const glassSheet = getUIGlass() && glass::programsReady();
         if (auto* shade = makeDrawNode()) {
             // in glass mode the sheet keeps some of the frosted backdrop, so the shade stays light
             shade->drawRect(
                 CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT),
-                color4(4, 5, 8, glassIsLive() ? 120 : 196),
+                color4(4, 5, 8, glassSheet ? 120 : 196),
                 0.f,
                 color4(0, 0, 0, 0)
             );
@@ -6376,7 +6403,7 @@ finally {
         }
 
         if (auto* back = makeDrawNode()) {
-            if (glassIsLive()) {
+            if (glassSheet) {
                 // the credits sheet is glass as well, so the deck stays visible through it
                 drawCurvedRect(
                     back,
@@ -6618,33 +6645,6 @@ finally {
         m_logViewBar = nullptr;
     }
 
-    void AfterflowOverlay::applyChip() {
-        if (!m_chipBar) {
-            return;
-        }
-        glass::clear(m_chipBar);
-        bool values[CHIP_COUNT] = { state.consoleEnabled, state.waveMarginEnabled, state.showPathEnabled };
-        for (int index = 0; index < CHIP_COUNT; ++index) {
-            auto cell = chipRect(index);
-            float dotX = cell.getMinX() + 12.f;
-            float dotY = cell.getMidY();
-            bool isOn = values[index];
-            float radius = 5.f;
-            if (isOn) {
-                drawCurvedRect(m_chipBar, cell, radius, color4(accentColor(), 34), color4(accentColor(), 120), 1.f);
-                m_chipBar->drawCircle(CCPoint(dotX, dotY), 4.f, color4(accentColor(), 255), 0.f, color4(0, 0, 0, 0), 18);
-            }
-            else {
-                drawCurvedRect(m_chipBar, cell, radius, panelTint(8), panelTint(26), 1.f);
-                m_chipBar->drawCircle(CCPoint(dotX, dotY), 3.f, panelTint(70), 0.f, color4(0, 0, 0, 0), 18);
-            }
-            if (m_chipLabels[index]) {
-                m_chipLabels[index]->setColor(isOn ? logTextColor() : softTextColor());
-                m_chipLabels[index]->setOpacity(isOn ? 255 : 190);
-            }
-        }
-    }
-
     void AfterflowOverlay::applyTab() {
         if (m_activeTab < 0) { m_activeTab = 0; }
         if (m_activeTab >= TAB_COUNT) { m_activeTab = TAB_COUNT - 1; }
@@ -6766,7 +6766,6 @@ finally {
         if (!m_deck) {
             return;
         }
-        applyChip();
 
         ccColor3B live = state.isEnabled ? accentColor() : warningColor();
 
@@ -7400,7 +7399,16 @@ finally {
         }
     }
 
-    void AfterflowOverlay::popupTick(float) {
+    void AfterflowOverlay::popupTick(float dt) {
+        // a multi-second gap between ticks means the app was suspended in the
+        // background; GL resources may not have survived it, so drop the glass
+        // programs/backdrop and let them rebuild instead of stuttering on dead handles
+        if (dt > 1.f) {
+            glass::invalidateGlass();
+            m_glassSurfacePainted = false;
+            m_glassBackdropPainted = false;
+            m_backdropRetryTimer = 0.f;
+        }
         // a window resize used to leave the deck and launcher at the old geometry
         // until the panel was reopened; relayout as soon as the size actually moves
         auto currentWinSize = CCDirector::get()->getWinSize();
@@ -8423,11 +8431,34 @@ finally {
         dt = std::min(dt, 0.05f);
 
         if (getUIGlass()) {
+            // the panel is open all the time in this tick, so a build that failed once (the
+            // first tick of a launch can run before there is anything to link against) gets
+            // its throttled retry from here as well
             glass::requestPrograms();
             // the deck is drawn with the classic alphas until the shaders exist, so the surface
             // that picked those is rebuilt the moment they arrive and the panel turns to glass
             if (glassIsLive() && !m_glassSurfacePainted) {
+                glass::notePainted(m_glassSurfacePainted, m_glassBackdropPainted);
                 rebuildDeck();
+            }
+            // and a deck that was built before its backdrop was grabbed is rebuilt once the
+            // backdrop lands, so the first open of a launch ends up frosted without a reopen
+            else if (glass::surfaceNeedsRebuild()) {
+                glass::notePainted(m_glassSurfacePainted, m_glassBackdropPainted);
+                rebuildDeck();
+            }
+            // in a level the menu recapture below never runs, so a backdrop that was
+            // still missing when the programs landed would wait until the next open;
+            // grab it from here instead, throttled while captures keep failing
+            if (glassIsLive() && !glass::hasBackdrop()) {
+                m_backdropRetryTimer += dt;
+                if (m_backdropRetryTimer >= 0.5f) {
+                    m_backdropRetryTimer = 0.f;
+                    glass::captureBackdropWhenReady(this);
+                }
+            }
+            else {
+                m_backdropRetryTimer = 0.f;
             }
             glass::step(std::min(dt, 1.f / 60.f));
             if (!isMobileHost() && m_deck) {
@@ -8670,8 +8701,8 @@ finally {
                 }
             }
         }
-        // the footer strip is tab-independent: chips and the terminal shortcut sit
-        // under the card on every page
+        // the footer strip is tab-independent: the terminal shortcut sits under the
+        // card on every page
         if (m_terminalButton && m_terminalButton->isVisible() && CCRect(TERMINAL_X, TERMINAL_Y, TERMINAL_WIDTH, TERMINAL_HEIGHT).containsPoint(point)) {
             return HitTarget::Terminal;
         }

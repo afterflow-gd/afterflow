@@ -43,10 +43,12 @@ open **mod settings -> afterflow -> ui customization** to change the panel appea
 
 | Setting | Default | Range |
 | ------- | ------- | ----- |
-| Primary Color | `#7C4DFF` | any color |
-| Secondary Color | `#FFFFFF` | any color |
-| Panel Scale | `1.0` | `0.7` - `1.3` |
-| Font Scale | `1.0` | `0.8` - `1.5` |
+| Primary Color | `#A855F7` | any color |
+| Secondary Color | `#D5B4FF` | any color |
+| Surface Color | `#17131F` | any color |
+| Text Color | `#EFE7F7` | any color |
+| Panel Scale | `0.7` | `0.4` - `1.2` |
+| Font Scale | `1.2` | `0.8` - `1.2` |
 
 the panel uses bundled Sora fonts. if the font files are missing it falls back to geometry dash's `bigFont.fnt`.
 

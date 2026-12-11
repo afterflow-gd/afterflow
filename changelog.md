@@ -1,3 +1,9 @@
+# v2.29.10
+- **the footer chips are gone.** the console/wave/path status chips under the card are removed (creation, drawing, hit targets and the tutorial line); the terminal shortcut stays on the right of the strip. the default primary color was already purple (`#A855F7`) in the manifest — the shipped about page table that still listed the old defaults is synced now.
+- **glass shows up on the first open by default.** the deck is now rebuilt automatically when its backdrop lands (not only when the shaders do), the shell frosts as soon as the shaders exist, backdrop asks are retried immediately on panel open instead of waiting out the failure cooldown, and in levels a missing backdrop is re-grabbed from the panel tick (throttled) instead of waiting for the next open.
+- **mobile stutter after backgrounding is addressed.** returning to the app after a suspend can leave dead GL handles behind (programs/backdrop), which the panel then binds every frame; a tick gap over a second now invalidates the glass programs and backdrop so they rebuild cleanly on return.
+- bumped version to `2.29.10`.
+
 # v2.29.9
 - **bug patch: the panel could render as bare labels floating over the raw game (seen on iPad).** glass surfaces are recorded into a batch that draws nothing until the frosted backdrop capture exists; when that capture is pending or keeps failing, every surface (shell, card, chips, buttons, tab pill) vanished and only the text remained, sharp over the pause menu. the batch now falls back to flat tinted fills whenever the backdrop is not ready, so the panel always reads as a panel. log rows are also scaled before they are measured now, so line fitting no longer truncates against the previous row's scale.
 - bumped version to `2.29.9`.
