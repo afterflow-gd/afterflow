@@ -84,7 +84,14 @@ namespace {
     }
 
     constexpr uint64_t COLLIDING_OBJECT_TYPES = typeBit(GameObjectType::Solid) | typeBit(GameObjectType::Hazard) | typeBit(GameObjectType::Slope) |
-                                         typeBit(GameObjectType::CollisionObject) | typeBit(GameObjectType::AnimatedHazard) | typeBit(GameObjectType::Modifier);
+                                         typeBit(GameObjectType::CollisionObject) | typeBit(GameObjectType::AnimatedHazard);
+
+    // interactables whose activation has no hook to snapshot them in (plain pads).
+    // rings and portals are EffectGameObjects and are snapshotted by their own
+    // activation gate instead; see the snapshot gate in collisionCheckObjects.
+    constexpr uint64_t SNAPSHOT_OBJECT_TYPES =
+        typeBit(GameObjectType::YellowJumpPad) | typeBit(GameObjectType::PinkJumpPad) | typeBit(GameObjectType::RedJumpPad) |
+        typeBit(GameObjectType::GravityPad) | typeBit(GameObjectType::SpiderPad);
 
     constexpr uint64_t HAZARD_OBJECT_TYPES = typeBit(GameObjectType::Hazard) | typeBit(GameObjectType::AnimatedHazard);
 
@@ -9575,7 +9582,6 @@ finally {
         ghostPlayer->m_prevCollisionBottom = realPlayer->m_prevCollisionBottom;
         ghostPlayer->m_collidingWithLeft = realPlayer->m_collidingWithLeft;
         ghostPlayer->m_collidingWithRight = realPlayer->m_collidingWithRight;
-        ghostPlayer->m_touchedForceIds = realPlayer->m_touchedForceIds;
         ghostPlayer->m_inputsLocked = realPlayer->m_inputsLocked;
         ghostPlayer->m_controlsDisabled = realPlayer->m_controlsDisabled;
         ghostPlayer->m_isLocked = realPlayer->m_isLocked;
@@ -9584,11 +9590,10 @@ finally {
         ghostPlayer->m_fallStartY = realPlayer->m_fallStartY;
         ghostPlayer->m_lastPortalPos = realPlayer->m_lastPortalPos;
         ghostPlayer->m_wasTeleported = realPlayer->m_wasTeleported;
-        ghostPlayer->m_potentialSlopeMap = realPlayer->m_potentialSlopeMap;
-        ghostPlayer->m_playerFollowFloats = realPlayer->m_playerFollowFloats;
-        ghostPlayer->m_followRelated = realPlayer->m_followRelated;
-        ghostPlayer->m_followSampleTimer = realPlayer->m_followSampleTimer;
-        // checkpoint scalars: without these the ghost's interval check fires on its
+        // (container fields like m_touchedForceIds / m_potentialSlopeMap /
+        // m_playerFollowFloats are deliberately not copied: allocating them per
+        // candidate sim measurably hitched input handling, and their sim impact
+        // is speculative) checkpoint scalars: without these the ghost's interval check fires on its
         // first practice ticks (lastCheckpointTime=0 vs copied totalTime) — placement
         // itself is gated in the PlayerObject hook below, the scalars keep the rest
         // of the ghost's checkpoint logic reading the real player's state
@@ -11839,14 +11844,16 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                     }
                 }
                 relevantObjects.push_back(gameObject);
-                // Snapshot interactables that have no activation hook to snapshot them
-                // in (pads are plain GameObjects; collision triggers likewise), taken
-                // before the base call flips their activation. EffectGameObjects are
-                // excluded on purpose: snapshotObject() feeds the already-used gate in
-                // canBeActivatedByPlayer, and pre-inserting a gravity portal there
-                // would make it return false before the ghost ever touches it.
-                if (gameObject->m_objectType == GameObjectType::CollisionObject
-                    || ((typeBitMask & INTERACTABLE_OBJECT_TYPES) != 0 && !typeinfo_cast<EffectGameObject*>(gameObject))) {
+                // Snapshot the interactables that have no activation hook to snapshot
+                // them in (plain pads, collision triggers), taken before the base call
+                // flips their activation. Gated by type mask only: a typeinfo_cast per
+                // object per tick per candidate sim measurably hitch every click.
+                // EffectGameObjects are excluded on purpose: snapshotObject() feeds
+                // the already-used gate in canBeActivatedByPlayer, and pre-inserting
+                // a gravity portal there would make it return false before the ghost
+                // ever touches it.
+                if ((typeBitMask & SNAPSHOT_OBJECT_TYPES) != 0
+                    || gameObject->m_objectType == GameObjectType::CollisionObject) {
                     snapshotObject(gameObject);
                 }
                 continue;
