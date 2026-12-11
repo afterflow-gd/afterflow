@@ -11591,12 +11591,17 @@ class $modify(BufPlayerObject, PlayerObject) {
         PlayerObject::tryPlaceCheckpoint();
     }
 
+    // removePendingCheckpoint has no exported address in the iOS bindings, so it
+    // cannot be hooked there (the static assert fails the iOS build); the copied
+    // checkpoint scalars still keep the ghost's logic reading real state on iOS
+#ifndef GEODE_IS_IOS
     void removePendingCheckpoint() {
         if (state.isSimulating && isGhost(this)) {
             return;
         }
         PlayerObject::removePendingCheckpoint();
     }
+#endif
     // removePlacedCheckpoint has an inline definition in the bindings and cannot be
     // hooked; it only clears the ghost's own copied pending pointer, which is safe
 
