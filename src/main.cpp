@@ -15,6 +15,7 @@
 #include <Geode/cocos/platform/CCGL.h>
 #include <Geode/cocos/shaders/CCGLProgram.h>
 #include <Geode/cocos/kazmath/include/kazmath/kazmath.h>
+#include <Geode/cocos/draw_nodes/CCDrawingPrimitives.h>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -4177,7 +4178,24 @@ finally {
             }
 
             void draw() override {
-                if (shapes.empty() || !ready()) {
+                if (shapes.empty()) {
+                    return;
+                }
+                if (!ready()) {
+                    // no backdrop yet (programs built but capture pending or failing):
+                    // draw the surfaces flat instead of dropping them entirely. with the
+                    // early return the panel degraded to bare labels floating over the
+                    // raw game behind it, which reads as a broken, transparent panel.
+                    ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    for (auto const& shape : shapes) {
+                        CCPoint corners[4] = {
+                            shape.rect.origin,
+                            CCPoint(shape.rect.getMaxX(), shape.rect.getMinY()),
+                            CCPoint(shape.rect.getMaxX(), shape.rect.getMaxY()),
+                            CCPoint(shape.rect.getMinX(), shape.rect.getMaxY()),
+                        };
+                        ccDrawSolidPoly(corners, 4, shape.tint);
+                    }
                     return;
                 }
                 GLuint const program = g_lensProgram;
@@ -4861,13 +4879,17 @@ finally {
             std::string text = singleLineLog(logs[static_cast<size_t>(entry)]);
             bool const isLatest = markLatest && scroll <= 0 && row == rowCount - 1;
             text = (isLatest ? "> " : "  ") + text;
+            // scale first, then measure: fitting at the previous row's scale (the
+            // label keeps whatever role scale it had last refresh) truncates lines
+            // against the wrong width
+            bool lowPriorityEarly = logLineIsLowPriority(text, "host os", "host os: {} ({})")
+                || logLineIsLowPriority(text, "loader", "loader")
+                || logLineIsLowPriority(text, "version check", "version check: up to date (v{})");
+            label->setScale(isLatest ? baseScale : (lowPriorityEarly ? baseScale * 0.88f : baseScale * 0.97f));
             fitLogLine(label, text, maxWidth);
             // these lines are background noise, so they are drawn dimmer. the log stores the
             // translated line, so the check has to recognise it in the active language too
-            bool lowPriority = logLineIsLowPriority(text, "host os", "host os: {} ({})")
-                || logLineIsLowPriority(text, "loader", "loader")
-                || logLineIsLowPriority(text, "version check", "version check: up to date (v{})");
-            label->setScale(isLatest ? baseScale : (lowPriority ? baseScale * 0.88f : baseScale * 0.97f));
+            bool lowPriority = lowPriorityEarly;
             label->setColor(isLatest ? (lightSurface() ? accentColor() : secondaryColor()) : logTextColor());
             label->setOpacity(isLatest ? 255 : (lowPriority ? 150 : 232));
         }
