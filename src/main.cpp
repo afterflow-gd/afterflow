@@ -28,6 +28,7 @@
 #include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 #include <algorithm>
 #include "afterflow-wide-font.hpp"
+#include <charconv>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -68,6 +69,8 @@ namespace {
     constexpr char const* KEYBIND_INTRO_DONE = "keybind-intro-done";
 
     constexpr size_t RECENT_LOG_CAPACITY = 64;
+    // a touch shorter than this on a float that covers a game button is the game's
+    constexpr float LAUNCHER_TAP_GUARD_SECONDS = 0.35f;
     std::mutex g_recentLogMutex;
     std::deque<std::string> g_recentLog;
 
@@ -81,7 +84,7 @@ namespace {
     }
 
     constexpr uint64_t COLLIDING_OBJECT_TYPES = typeBit(GameObjectType::Solid) | typeBit(GameObjectType::Hazard) | typeBit(GameObjectType::Slope) |
-                                         typeBit(GameObjectType::CollisionObject) | typeBit(GameObjectType::AnimatedHazard);
+                                         typeBit(GameObjectType::CollisionObject) | typeBit(GameObjectType::AnimatedHazard) | typeBit(GameObjectType::Modifier);
 
     constexpr uint64_t HAZARD_OBJECT_TYPES = typeBit(GameObjectType::Hazard) | typeBit(GameObjectType::AnimatedHazard);
 
@@ -226,7 +229,20 @@ namespace {
             if (!piece.empty() && static_cast<int>(g_customStages.size()) < CUSTOM_STAGE_LIMIT) {
                 int ticksAll = 0;
                 int ticksWave = 0;
-                if (std::sscanf(piece.c_str(), "%d:%d", &ticksAll, &ticksWave) == 2) {
+                // from_chars instead of sscanf: no overflow UB on a hand-edited save,
+                // and the whole piece must parse or the slot falls back to 8/8
+                auto parseTicks = [](std::string_view text, int& out) {
+                    if (text.empty()) {
+                        return false;
+                    }
+                    auto result = std::from_chars(text.data(), text.data() + text.size(), out);
+                    return result.ec == std::errc() && result.ptr == text.data() + text.size();
+                };
+                size_t colon = piece.find(':');
+                bool parsed = colon != std::string::npos
+                    && parseTicks(std::string_view(piece).substr(0, colon), ticksAll)
+                    && parseTicks(std::string_view(piece).substr(colon + 1), ticksWave);
+                if (parsed) {
                     g_customStages.push_back({ clampCustomTicks(ticksAll), clampCustomTicks(ticksWave) });
                 }
                 else {
@@ -298,7 +314,11 @@ namespace {
                 for (size_t index = start; index < end; ++index) {
                     char character = raw[index];
                     if (character >= '0' && character <= '9') {
-                        value = value * 10 + (character - '0');
+                        // cap the accumulation: a hand-edited save with a long digit
+                        // run would otherwise overflow int before the clamp sees it
+                        if (value <= 100000) {
+                            value = value * 10 + (character - '0');
+                        }
                         found = true;
                     }
                 }
@@ -420,6 +440,10 @@ namespace {
         bool hasGhostHitPortal = false;
         bool hasRealInput = false;
         bool hasAppliedInput = false;
+        // the mobile launcher forwarding a tap to the game owns the press it sent;
+        // a real touch through intercept() supersedes it (see intercept)
+        bool forwardedPressOwned = false;
+        bool forwardedPressSuperseded = false;
         bool isFirstPlayer = true;
 
         bool isEnabled = true;
@@ -663,11 +687,59 @@ namespace {
 #endif
     }
 
-    bool showFloatingLauncher() {
+    bool showGameFloatingButton() {
         if (!isMobileHost()) {
             return false;
         }
-        return Mod::get()->getSettingValue<bool>("mobile-floating-button");
+        return Mod::get()->getSettingValue<bool>("mobile-floating-button-in-game");
+    }
+    bool showPauseFloatingButton() {
+        if (!isMobileHost()) {
+            return false;
+        }
+        return Mod::get()->getSettingValue<bool>("mobile-floating-button-pause-menu");
+    }
+
+    // A floating Afterflow button and a game button can end up in the same place, and the float
+    // sits above the game: its touch comes first, so a tap that was aimed at the play button
+    // would open a panel instead of jumping. A float therefore ignores a touch that is fast and
+    // short and right on top of a game button, and takes everything else.
+    // Where the play buttons are, the game holds them itself, so there is no need to guess at
+    // node types: a touch is on a game button when it lands on one of the touch controls that
+    // the running scene's ui layer owns.
+    bool isGameplayButtonUnderPoint(CCScene* scene, CCPoint const& worldPoint) {
+        if (!scene) {
+            return false;
+        }
+        // the ui layer is a child of the play layer, not of the scene, so the play layer's own
+        // member is the reliable way to reach it; the scene search stays as a fallback
+        auto* manager = GameManager::get();
+        auto* playerLayer = manager ? manager->m_playLayer : nullptr;
+        auto* uiLayer = playerLayer ? playerLayer->m_uiLayer : nullptr;
+        if (!uiLayer) {
+            uiLayer = typeinfo_cast<UILayer*>(scene->getChildByType<UILayer>(0));
+        }
+        if (!uiLayer || !uiLayer->m_controllerButtons) {
+            return false;
+        }
+        for (auto* button : CCArrayExt<CCNode*>(uiLayer->m_controllerButtons)) {
+            if (!button || !button->isVisible()) {
+                continue;
+            }
+            CCPoint local = button->convertToNodeSpace(worldPoint);
+            auto bounds = CCRect(0.f, 0.f, button->getContentWidth(), button->getContentHeight());
+            // the touch controls are small and the float is dragged over them, so a little slack
+            // keeps a tap that was meant for the edge of a button with the game
+            float const slack = 10.f;
+            bounds.origin.x -= slack;
+            bounds.origin.y -= slack;
+            bounds.size.width += slack * 2.f;
+            bounds.size.height += slack * 2.f;
+            if (bounds.containsPoint(local)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     HostOS hostOS() {
@@ -889,6 +961,15 @@ namespace {
             { "export", "exportar", "xuất", "экспорт" },
             { "tutorial", "tutorial", "hướng dẫn", "обучение" },
             { "copy", "copiar", "sao chép", "копия" },
+            { "copied", "copiado", "đã sao chép", "скопировано" },
+            { "failed", "falló", "thất bại", "не удалось" },
+            { "exported to clipboard", "exportado al portapapeles", "đã xuất vào bộ nhớ tạm", "экспортировано в буфер обмена" },
+            { "export failed", "falló la exportación", "xuất thất bại", "ошибка экспорта" },
+            { "clipboard is empty", "el portapapeles está vacío", "bộ nhớ tạm trống", "буфер обмена пуст" },
+            { "clipboard is not a config", "el portapapeles no es una configuración", "bộ nhớ tạm không phải cấu hình", "в буфере обмена нет конфига" },
+            { "no known keys found", "no se encontraron claves conocidas", "không tìm thấy khóa nào", "известных ключей не найдено" },
+            { "imported {0} values", "importados {0} valores", "đã nhập {0} giá trị", "импортировано значений: {0}" },
+            { " - back {0}", " - atrás {0}", " - lùi {0}", " - назад {0}" },
             { "expand", "ampliar", "mở rộng", "развернуть" },
             { "terminal", "terminal", "terminal", "терминал" },
             { "done", "listo", "xong", "готово" },
@@ -1474,7 +1555,7 @@ cleanup() {
     wait "$TAIL_PID" 2>/dev/null || true
     rm -f "$CLOSE" "$PIDFILE"
     stty echo icanon 2>/dev/null || true
-    osascript -e 'tell application "Terminal" to close (every window whose name contains "Afterflow")' >/dev/null 2>&1 || true
+    osascript -e 'tell application "Terminal" to close (every window whose name is "Afterflow")' >/dev/null 2>&1 || true
 }
 trap 'exit 0' INT TERM HUP
 trap cleanup EXIT
@@ -1862,6 +1943,18 @@ finally {
             return;
         }
         if (hostOS() == HostOS::Linux || hostOS() == HostOS::Mac) {
+            // the file is truncated at load, but a prediction-heavy session appends
+            // unboundedly after that; cap it and start the file over when exceeded
+            static size_t posixLogBytes = 0;
+            posixLogBytes += message.size() + 13;
+            if (posixLogBytes > 4 * 1024 * 1024) {
+                std::ofstream outputFile(terminalLogPath(), std::ios::trunc);
+                if (outputFile) {
+                    outputFile << "[afterflow] " << message << '\n' << std::flush;
+                }
+                posixLogBytes = message.size() + 13;
+                return;
+            }
             std::ofstream outputFile(terminalLogPath(), std::ios::app);
             if (outputFile) {
                 outputFile << "[afterflow] " << message << '\n' << std::flush;
@@ -1937,14 +2030,22 @@ finally {
         if (Mod::get()->getSavedValue<bool>(KEYBIND_INTRO_DONE, false)) {
             return false;
         }
+        // the retry budget is per-popup, not per-process: reset it whenever no other
+        // popup is up, or one long-lived alert would eat the whole session's attempts
+        static bool isWaiting = false;
+        static int attemptCount = 0;
         auto* menuScene = CCScene::get();
         if (!menuScene || !childByType<MenuLayer>(menuScene)) {
             return false;
         }
+        if (!childByType<FLAlertLayer>(menuScene)) {
+            attemptCount = 0;
+            // the retry action lives on the menu scene; leaving mid-retry destroys
+            // it and its callback never clears isWaiting, wedging later attempts
+            isWaiting = false;
+        }
 
         if (childByType<FLAlertLayer>(menuScene)) {
-            static bool isWaiting = false;
-            static int attemptCount = 0;
             if (!isWaiting && attemptCount < 20) {
                 isWaiting = true;
                 ++attemptCount;
@@ -1963,9 +2064,9 @@ finally {
         std::string contentText;
         if (isMobileHost()) {
             contentText =
-                "Tap the floating Afterflow logo to open the control deck.\n\n"
-                "Use the stage arrows or numbered segments to change stages.\n\n"
-                "Drag the Afterflow logo anywhere to move it.";
+                "Tap the Afterflow button in the pause menu to open the control deck.\n\n"
+                "Use the numbered segments to change stages.\n\n"
+                "A floating Afterflow button during play can be turned on in mod settings.";
         }
         else {
             contentText = fmt::format(
@@ -1993,7 +2094,33 @@ finally {
         return true;
     }
 
+    bool keybindOnSetting(std::string_view settingName, Keybind const& candidate);
+    // defined with the prediction core below; the overlay's touch handling needs it too
+    void sendButton(PlayLayer* gameLayer, bool isDown);
+
     void setupKeybinds() {
+        // On a phone the keybind settings are never fed: a physical keyboard is rare on ios, and
+        // the loader does not route key presses to them there, so the keys could be set and never
+        // fire. The same presses are read straight from the input event on mobile, so a keyboard
+        // (or anything else that sends key presses) opens the panel there too.
+        KeyboardInputEvent().listen([](KeyboardInputData& data) {
+            if (!isMobileHost()) {
+                return ListenerResult::Propagate;
+            }
+            if (data.action != KeyboardInputData::Action::Press) {
+                return ListenerResult::Propagate;
+            }
+            if (g_stageKeyCapture) {
+                return ListenerResult::Propagate;
+            }
+            Keybind pressed(data.key, data.modifiers);
+            if (keybindOnSetting(KEYBIND_TERMINAL, pressed)) {
+                toggleAfterflowPanel();
+                return ListenerResult::Stop;
+            }
+            return ListenerResult::Propagate;
+        }).leak();
+
         listenForKeybindSettingPresses(KEYBIND_STAGE, [](Keybind const&, bool isDown, bool isRepeat, double) {
             if (isDown && !isRepeat) {
                 cycleStage(1);
@@ -2040,7 +2167,9 @@ finally {
         auto parsedLatestVersion = VersionInfo::parse(latestVersion);
         auto parsedInstalledVersion = VersionInfo::parse(installedVersion);
         if (!parsedLatestVersion.isOk() || !parsedInstalledVersion.isOk()) {
-            return latestVersion != installedVersion;
+            // unparseable text (truncated fetch, HTML error page) must never read as
+            // "newer": offering an update for garbage only ends in a failed download
+            return false;
         }
         return parsedInstalledVersion.unwrap() < parsedLatestVersion.unwrap();
     }
@@ -2131,14 +2260,17 @@ finally {
         FLAlertLayer::create("update failed", message.c_str(), "ok")->show();
     }
 
-    void showUpdateOverlay() {
+    bool showUpdateOverlay() {
         auto* scene = cocos2d::CCScene::get();
-        if (!scene || typeinfo_cast<CCTransitionScene*>(scene) || updateOverlay.layer) {
-            return;
+        if (updateOverlay.layer) {
+            return true;
+        }
+        if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) {
+            return false;
         }
         auto* layer = UpdateOverlayLayer::create();
         if (!layer) {
-            return;
+            return false;
         }
         updateOverlay.layer = layer;
 
@@ -2207,6 +2339,7 @@ finally {
         }
 
         setUpdateBar(0.f);
+        return true;
     }
 
     void updateUpdateOverlay(size_t downloaded, size_t total) {
@@ -2241,7 +2374,14 @@ finally {
         }
         updateOverlay.isActive = true;
         updateOverlay.startTime = std::chrono::steady_clock::now();
-        showUpdateOverlay();
+        // never latch the download state without a visible overlay: a declined
+        // showcase (scene transition in flight) used to wedge every later update
+        // attempt for the rest of the session
+        if (!showUpdateOverlay()) {
+            updateOverlay.isActive = false;
+            log::warn("afterflow: update overlay could not be shown, download not started");
+            return;
+        }
 
         std::string assetUrl = UPDATE_ASSET_URL;
         say("downloading update from {} (target v{})", assetUrl, latestVersion);
@@ -2274,6 +2414,18 @@ finally {
                     });
                     return;
                 }
+                // a 200 is not proof of a package: a captive portal, a proxy page or a
+                // GitHub HTML error (release tag without the asset) would otherwise be
+                // written straight over the installed .geode and brick the mod. Real
+                // packages are multi-megabyte zips; demand the signature and real size.
+                bool const looksLikePackage = bytes.size() >= 100000
+                    && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4;
+                if (!looksLikePackage) {
+                    geode::queueInMainThread([] {
+                        failUpdateDownload("download failed: response is not an afterflow package");
+                    });
+                    return;
+                }
 
                 geode::queueInMainThread([bytes] {
                     setUpdateOverlayText("Installing... Please wait.");
@@ -2299,6 +2451,12 @@ finally {
                             }),
                             nullptr
                         ));
+                    }
+                    else {
+                        // overlay died with its scene mid-download: the old code waited
+                        // forever on a layer that no longer exists and never restarted
+                        hideUpdateOverlay();
+                        geode::utils::game::restart(true);
                     }
                 });
             }
@@ -2509,7 +2667,7 @@ finally {
             if (!processHandle) {
                 return;
             }
-            DWORD waitResult = WaitForSingleObject(processHandle, 5000);
+            DWORD waitResult = WaitForSingleObject(processHandle, 30000);
             CloseHandle(processHandle);
             if (waitResult != WAIT_OBJECT_0) {
                 return;
@@ -2647,6 +2805,24 @@ finally {
         std::filesystem::remove(windowsTerminalPidPath(), cleanupErrorCode);
         return false;
     }
+
+    // the "Afterflow" window only counts as ours when it belongs to the PID in our
+    // pid file: title-only matching would bring-to-front/close windows from previous
+    // sessions (or any unrelated app the user titled Afterflow)
+    HWND windowsTerminalWindow() {
+        HWND window = FindWindowW(nullptr, L"Afterflow");
+        if (!window) {
+            return nullptr;
+        }
+        std::ifstream inputFile(windowsTerminalPidPath());
+        unsigned long processId = 0;
+        if (!(inputFile >> processId) || processId == 0) {
+            return nullptr;
+        }
+        DWORD windowProcessId = 0;
+        GetWindowThreadProcessId(window, &windowProcessId);
+        return windowProcessId == static_cast<DWORD>(processId) ? window : nullptr;
+    }
 #endif
 
 #ifdef GEODE_IS_MACOS
@@ -2656,13 +2832,30 @@ finally {
         if (!(inputFile >> processId) || processId <= 0) {
             return false;
         }
-        if (kill(static_cast<pid_t>(processId), 0) == 0) {
+        if (kill(static_cast<pid_t>(processId), 0) != 0) {
+            std::error_code errorCode;
+            std::filesystem::remove(macTerminalPidPath(), errorCode);
+            return false;
+        }
+        // kill(pid,0) also succeeds for zombies and reused PIDs: confirm the process
+        // command line is actually our viewer script before trusting the pid file
+        std::string command = "ps -p " + std::to_string(processId) + " -o command= 2>/dev/null";
+        FILE* pipe = popen(command.c_str(), "r");
+        if (!pipe) {
             return true;
         }
-
-        std::error_code errorCode;
-        std::filesystem::remove(macTerminalPidPath(), errorCode);
-        return false;
+        std::string arguments;
+        char buffer[512] = {};
+        while (std::fgets(buffer, sizeof(buffer), pipe)) {
+            arguments += buffer;
+        }
+        pclose(pipe);
+        if (arguments.find("afterflow") == std::string::npos) {
+            std::error_code errorCode;
+            std::filesystem::remove(macTerminalPidPath(), errorCode);
+            return false;
+        }
+        return true;
     }
 #endif
 
@@ -2711,10 +2904,10 @@ finally {
             else {
                 log::warn("could not write terminal close trigger");
             }
-        }
-
-        if (HWND terminalWindow = FindWindowW(nullptr, L"Afterflow")) {
-            PostMessageW(terminalWindow, WM_CLOSE, 0, 0);
+            // only ever close our own window (pid-checked), never a title lookalike
+            if (HWND terminalWindow = windowsTerminalWindow()) {
+                PostMessageW(terminalWindow, WM_CLOSE, 0, 0);
+            }
         }
 #endif
     }
@@ -2761,6 +2954,9 @@ finally {
                 return;
             }
 
+            // clear any stale close trigger first: the script reads it on startup
+            // and exits immediately, which reads as "the button does nothing"
+            std::filesystem::remove(macTerminalClosePath(), errorCode);
             auto command = "/usr/bin/open -a Terminal " + shellQuote(terminalScriptPath().string());
             int openResult = std::system(command.c_str());
             if (openResult != 0) {
@@ -2773,7 +2969,7 @@ finally {
         }
 
 #ifdef _WIN32
-        if (HWND terminalWindow = FindWindowW(nullptr, L"Afterflow")) {
+        if (HWND terminalWindow = windowsTerminalWindow()) {
             if (GetForegroundWindow() != terminalWindow) {
                 bringWindowsTerminalToFront(terminalWindow);
                 return;
@@ -2783,7 +2979,8 @@ finally {
         }
 
         if (windowsTerminalRunning()) {
-            closeTerminal();
+            // process is up but its window has not appeared yet: a press this soon
+            // means "open it", and killing it here left nothing on screen at all
             return;
         }
 
@@ -3019,7 +3216,7 @@ finally {
     constexpr float SWATCH_Y = 284.f;
     constexpr float THEME_LABEL_Y = 310.f;
     constexpr float SETTINGS_DIVIDER_TOP = 264.f;
-    constexpr float SETTINGS_DIVIDER_BOTTOM = 142.f;
+    constexpr float SETTINGS_DIVIDER_BOTTOM = 168.f;
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
     constexpr float CREDITS_CARD_HEIGHT = 380.f;
@@ -3590,6 +3787,7 @@ finally {
         GLuint g_lensProgram = 0;
         GLuint g_blurProgram = 0;
         bool g_programsFailed = false;
+        std::chrono::steady_clock::time_point g_lastProgramFailure{};
         bool g_programsRequested = false; // a main thread tick was already asked to compile them
         bool g_wantsBackdrop = false; // a backdrop was asked for and is waiting on the programs
         CCNode* g_backdropHidden = nullptr; // the node the waiting request has to hide while it grabs
@@ -3738,11 +3936,20 @@ finally {
 
         // the cost is paid one tick after whatever wanted the glass, never inside a draw or a layout
         void requestPrograms() {
-            if (programsReady() || g_programsRequested || g_programsFailed) {
+            if (programsReady() || g_programsRequested) {
                 return;
+            }
+            if (g_programsFailed) {
+                // a transient failure (driver reset, OOM during a level load) must not
+                // pin glass off for the whole session: retry, throttled to 15s
+                if (std::chrono::steady_clock::now() - g_lastProgramFailure < std::chrono::seconds(15)) {
+                    return;
+                }
+                g_programsFailed = false;
             }
             g_programsRequested = true;
             Loader::get()->queueInMainThread([] {
+                g_programsRequested = false;
                 ensurePrograms();
             });
         }
@@ -3754,10 +3961,21 @@ finally {
             if (g_programsFailed) {
                 return false;
             }
+            // a retry rebuilds both programs; delete any half-built survivor first
+            // instead of leaking its handle by overwriting it
+            if (g_blurProgram) {
+                glDeleteProgram(g_blurProgram);
+                g_blurProgram = 0;
+            }
+            if (g_lensProgram) {
+                glDeleteProgram(g_lensProgram);
+                g_lensProgram = 0;
+            }
             g_blurProgram = buildProgram(BLUR_VERTEX, BLUR_FRAGMENT, "blur");
             g_lensProgram = buildProgram(LENS_VERTEX, LENS_FRAGMENT, "lens");
             if (!g_blurProgram || !g_lensProgram) {
                 g_programsFailed = true;
+                g_lastProgramFailure = std::chrono::steady_clock::now();
                 log::warn("afterflow: liquid glass shaders failed to build, using the flat fallback");
                 return false;
             }
@@ -4487,6 +4705,9 @@ finally {
         }
         if (auto* label = makeLabel(text, useDisplayFont, fontScale, labelTint)) {
             label->setPosition(CCPoint(rect.size.width * 0.5f, rect.size.height * 0.5f));
+            // translated strings run wider than the english they were sized for; shrink
+            // to fit the button instead of spilling over the neighbouring controls
+            fitLabelToWidth(label, rect.size.width - 12.f);
             button->addChild(label);
         }
         parent->addChild(button, 4);
@@ -4964,6 +5185,12 @@ finally {
         void openPanel();
         void closePanel();
         void togglePanel();
+        void setPauseMenuActive(bool active) {
+            m_inPauseMenu = active;
+            refreshLauncher();
+        }
+        void refreshLauncherVisibility() { refreshLauncher(); }
+        void queueRebuildDeck();
 
     protected:
         bool ccTouchBegan(CCTouch* touch, CCEvent* event) override;
@@ -5060,6 +5287,8 @@ finally {
         void applyStageKey(Keybind const& keybind, bool clear);
         void tickRefresh(float dt);
         void popupTick(float dt);
+        void refreshLauncher();
+        void releaseForwardedLauncherPress();
 
         CCLayerColor* m_scrim = nullptr;
         CCNodeRGBA* m_deck = nullptr;
@@ -5212,7 +5441,16 @@ finally {
         bool m_isOpen = false;
         bool m_glassSurfacePainted = false; // the deck on screen has the glass alphas
         bool m_popupHidden = false;
+        CCSize m_lastLayoutWinSize = CCSize(0.f, 0.f);
         bool m_didPauseForPanel = false;
+        bool m_resumeDeferred = false;
+        int m_resumeGeneration = 0;
+        bool m_rebuildQueued = false;
+        CCTouch* m_launcherTouch = nullptr;
+        bool m_inPauseMenu = false;
+        bool m_launcherOverGameButton = false;
+        bool m_launcherForwardedPress = false;
+        std::chrono::steady_clock::time_point m_launcherTapStart = std::chrono::steady_clock::now();
         bool m_isDraggingLauncher = false;
         bool m_launcherMoved = false;
         HitTarget m_pressedTarget = HitTarget::None;
@@ -5517,6 +5755,36 @@ finally {
             if (auto* label = childByType<CCLabelBMFont>(m_logExpandButton)) {
                 fitLabelToWidth(label, LOG_EXPAND_WIDTH - 16.f);
             }
+        }
+
+        // the strip under the card: status chips on the left, the terminal shortcut
+        // on the right. both were scaffolded (rects, drawing, hit targets) but never
+        // built, which left the tutorial and the terminal-enabled setting promising
+        // controls that were not on screen
+        m_chipBar = makeDrawNode();
+        if (m_chipBar) {
+            m_deck->addChild(m_chipBar, 1);
+        }
+        for (int index = 0; index < CHIP_COUNT; ++index) {
+            auto cell = chipRect(index);
+            if (auto* label = makeLabel(chipName(index), false, 0.5f, softTextColor())) {
+                fitLabelToWidth(label, CHIP_WIDTH - 34.f);
+                label->setAnchorPoint(CCPoint(0.f, 0.5f));
+                label->setPosition(CCPoint(cell.getMinX() + 24.f, cell.getMidY()));
+                m_deck->addChild(label, 3);
+                m_chipLabels[index] = label;
+            }
+        }
+        applyChip();
+        if (!isMobileHost()) {
+            m_terminalButton = makeDeckButton(
+                m_deck,
+                CCRect(TERMINAL_X, TERMINAL_Y, TERMINAL_WIDTH, TERMINAL_HEIGHT),
+                tr("terminal"),
+                false,
+                false,
+                0.60f
+            );
         }
 
         for (int index = 0; index < LOG_LINE_COUNT; ++index) {
@@ -5890,19 +6158,48 @@ finally {
         endTickEdit();
         m_pressedTarget = HitTarget::None;
         m_pressedNode = nullptr;
+        // remember open modal sheets across the rebuild: removeAllChildren below
+        // would otherwise silently dump the user out of the expanded log/credits
+        bool const wasCreditsOpen = m_creditsLayer != nullptr;
+        bool const wasLogOpen = m_logLayer != nullptr;
+        float const savedLogViewScroll = m_logViewScroll;
         m_creditsLayer = nullptr;
         m_logLayer = nullptr;
         m_deck->removeAllChildrenWithCleanup(true);
         buildDeck();
         layout();
         refresh();
+        if (wasCreditsOpen) {
+            buildCreditsLayer();
+        }
+        if (wasLogOpen) {
+            buildLogLayer();
+            m_logViewScroll = savedLogViewScroll;
+            refresh();
+        }
         if (m_isOpen) {
             m_deck->setVisible(true);
         }
     }
 
+    // setting listeners fire once per changed setting, so a theme tap (four color
+    // settings) used to rebuild the whole deck four times in one frame. Coalesce
+    // listener-driven rebuilds into a single main-thread tick; explicit rebuilds
+    // (steppers, stage add/remove) stay immediate.
+    void AfterflowOverlay::queueRebuildDeck() {
+        if (!m_deck || m_rebuildQueued) {
+            return;
+        }
+        m_rebuildQueued = true;
+        Loader::get()->queueInMainThread([this] {
+            m_rebuildQueued = false;
+            rebuildDeck();
+        });
+    }
+
     void AfterflowOverlay::layout() {
         auto winSize = CCDirector::get()->getWinSize();
+        m_lastLayoutWinSize = winSize;
         setContentSize(winSize);
         if (m_scrim) {
             m_scrim->changeWidthAndHeight(winSize.width, winSize.height);
@@ -5935,17 +6232,37 @@ finally {
 
         double savedX = Mod::get()->getSavedValue<double>("ui-button-x", -1.0);
         double savedY = Mod::get()->getSavedValue<double>("ui-button-y", -1.0);
-        if (savedX >= 0.0 && savedX <= 1.0 && savedY >= 0.0 && savedY <= 1.0) {
-            m_launcherPosition = CCPoint(
-                safeArea.getMinX() + static_cast<float>(savedX) * safeArea.size.width,
-                safeArea.getMinY() + static_cast<float>(savedY) * safeArea.size.height
-            );
-        }
-        else {
-            m_launcherPosition = defaultLauncherPosition();
+        // mid-drag the live position wins: recomputing from the saved spot here would
+        // snap the float back (saved only on release) and stale the drag offset
+        if (!m_isDraggingLauncher) {
+            if (savedX >= 0.0 && savedX <= 1.0 && savedY >= 0.0 && savedY <= 1.0) {
+                m_launcherPosition = CCPoint(
+                    safeArea.getMinX() + static_cast<float>(savedX) * safeArea.size.width,
+                    safeArea.getMinY() + static_cast<float>(savedY) * safeArea.size.height
+                );
+            }
+            else {
+                m_launcherPosition = defaultLauncherPosition();
+            }
         }
         m_launcherPosition = clampLauncherPosition(m_launcherPosition);
         m_launcher->setPosition(m_launcherPosition);
+    }
+
+    void AfterflowOverlay::refreshLauncher() {
+        if (!m_launcher) {
+            return;
+        }
+        // the same button serves both screens, and each screen has its own switch. in the pause
+        // menu the pause layer's own button (next to the settings gear, gated by the same pause
+        // switch) is the way in, so the float stays out of the way there instead of doubling it.
+        // the pause state is derived, not only edge-fed: a pause menu that opened before this
+        // overlay was built would otherwise leave the flag stale and double the button
+        bool const inPauseMenu = m_inPauseMenu || (CCScene::get() && findDescendant<PauseLayer>(CCScene::get()) != nullptr);
+        m_inPauseMenu = inPauseMenu;
+        bool const wanted = !m_isOpen && !inPauseMenu && showGameFloatingButton();
+        m_launcher->setVisible(wanted);
+        m_launcher->setScale(m_launcherScale);
     }
 
     CCPoint AfterflowOverlay::defaultLauncherPosition() const {
@@ -5953,7 +6270,9 @@ finally {
     }
 
     CCPoint AfterflowOverlay::clampLauncherPosition(CCPoint const& position) const {
-        float margin = 36.f;
+        // matches the logo's half-size at the current scale, so a big panel scale
+        // cannot push the edge of the mark outside the safe area
+        float margin = 34.f * m_launcherScale + 2.f;
         float minX = m_safeArea.getMinX() + margin;
         float maxX = m_safeArea.getMaxX() - margin;
         float minY = m_safeArea.getMinY() + margin;
@@ -5985,7 +6304,7 @@ finally {
         Mod::get()->setSettingValue<ccColor3B>("ui-secondary-color", hexColor(theme.secondary));
         Mod::get()->setSettingValue<ccColor3B>("ui-surface-color", hexColor(theme.surface));
         Mod::get()->setSettingValue<ccColor3B>("ui-text-color", hexColor(theme.text));
-        rebuildDeck();
+        // no explicit rebuild: the four color listeners queue one coalesced rebuild
     }
 
     void AfterflowOverlay::buildCreditsLayer() {
@@ -6086,13 +6405,15 @@ finally {
         struct CreditRow {
             char const* badge;
             char const* name;
-            char const* role;
+            // std::string, not char const*: the roles are translated at build time, and a
+            // pointer into tr()'s temporary dangles the moment the row initializer ends
+            std::string role;
         };
         CreditRow const rows[4] = {
-            { "fl", "flsyze", tr("creator of afterflow + original ui").c_str() },
-            { "br", "bare", tr("the liquid glass style - port of the community fork").c_str() },
-            { "sa", "Sir Abraham Creakstopher the second", tr("baller.w21 - mobile support and a ton of stuff").c_str() },
-            { "lg", "Legion", tr("nyxx6_1 - a ton of ideas").c_str() },
+            { "fl", "flsyze", tr("creator of afterflow + original ui") },
+            { "br", "bare", tr("the liquid glass style - port of the community fork") },
+            { "sa", "Sir Abraham Creakstopher the second", tr("baller.w21 - mobile support and a ton of stuff") },
+            { "lg", "Legion", tr("nyxx6_1 - a ton of ideas") },
         };
         float const rowX = 20.f;
         float const rowW = width - 40.f;
@@ -6409,13 +6730,14 @@ finally {
             if (m_settingsThemeLabels[i]) { m_settingsThemeLabels[i]->setVisible(showSettings); }
         }
 
-        if (m_terminalButton) { m_terminalButton->setVisible(false); }
+        if (m_terminalButton) { m_terminalButton->setVisible(!isMobileHost() && isTerminalEnabled()); }
     }
 
     void AfterflowOverlay::refresh() {
         if (!m_deck) {
             return;
         }
+        applyChip();
 
         ccColor3B live = state.isEnabled ? accentColor() : warningColor();
 
@@ -6437,6 +6759,11 @@ finally {
                 : tr("raw input / stage disabled");
             m_stageDescriptionLabel->setString(uiText(description).c_str());
             m_stageDescriptionLabel->setColor(state.isEnabled ? softTextColor() : warningColor());
+            // reset to the built scale first (fit only ever shrinks), then keep the line
+            // clear of the +custom / remove buttons that share this row
+            m_stageDescriptionLabel->setScale(0.74f * getUIFontScale());
+            float const buttonsX = customStageFor(state.stageIndex) ? customRemoveRect().getMinX() : customAddRect().getMinX();
+            fitLabelToWidth(m_stageDescriptionLabel, buttonsX - (LOG_X + 22.f) - 8.f);
         }
 
         if (m_statusLabel) {
@@ -6750,7 +7077,7 @@ finally {
             auto entryWord = eventUnit(static_cast<int>(logs.size()));
             std::string countText = fmt::format("/ {} {}", logs.size(), entryWord);
             if (paneScroll > 0) {
-                countText += fmt::format(" - back {}", paneScroll);
+                countText += trFormat(tr(" - back {0}"), paneScroll);
             }
             m_activityCountLabel->setString(uiText(countText).c_str());
             float natural = m_activityCountLabel->getContentSize().width * m_activityCountLabel->getScale();
@@ -6789,7 +7116,7 @@ finally {
         renderLogRows(m_activityLines, LOG_LINE_COUNT, logs, paneScroll, LOG_WIDTH - 130.f, 0.96f * getUIFontScale(), true);
         if (logs.empty() && m_activityLines[0]) {
             auto* line = m_activityLines[0];
-            fitLogLine(line, "> no activity yet / inputs will appear here", LOG_WIDTH - 130.f);
+            fitLogLine(line, "> " + tr("no activity yet / inputs will appear here"), LOG_WIDTH - 130.f);
             line->setColor(faintTextColor());
         }
 
@@ -6797,14 +7124,14 @@ finally {
             renderLogRows(m_logViewLines, LOG_VIEW_LINE_COUNT, logs, viewScroll, LOG_VIEW_CARD_WIDTH - 70.f, LOG_VIEW_LINE_SCALE * getUIFontScale(), true);
             if (logs.empty() && m_logViewLines[0]) {
                 auto* line = m_logViewLines[0];
-                fitLogLine(line, "> no activity yet / inputs will appear here", LOG_VIEW_CARD_WIDTH - 70.f);
+                fitLogLine(line, "> " + tr("no activity yet / inputs will appear here"), LOG_VIEW_CARD_WIDTH - 70.f);
                 line->setColor(faintTextColor());
             }
             if (m_logViewCountLabel) {
                 auto entryWord = eventUnit(static_cast<int>(logs.size()));
                 std::string countText = fmt::format("{} {}", logs.size(), entryWord);
                 if (viewScroll > 0) {
-                    countText += fmt::format(" - back {}", viewScroll);
+                    countText += trFormat(tr(" - back {0}"), viewScroll);
                 }
                 m_logViewCountLabel->setString(uiText(countText).c_str());
             }
@@ -6921,6 +7248,7 @@ finally {
             return;
         }
         m_isOpen = true;
+        ++m_resumeGeneration;
         m_logScroll = 0.f;
         m_logViewScroll = 0.f;
         m_logLastCount = 0;
@@ -6995,13 +7323,27 @@ finally {
             nullptr
         ));
 
-        resumeFromPanel();
+        // let the close animation finish before the level goes live again; reopening
+        // inside the window keeps the game paused and skips this deferred resume
+        // (m_resumeDeferred tells pauseForPanel the pause is still ours, see there)
+        m_resumeDeferred = true;
+        int const generation = ++m_resumeGeneration;
+        runAction(CCSequence::create(
+            CCDelayTime::create(0.12f),
+            CallFuncExt::create([this, generation] {
+                if (generation != m_resumeGeneration) {
+                    return;
+                }
+                m_resumeDeferred = false;
+                if (!m_isOpen) {
+                    resumeFromPanel();
+                }
+            }),
+            nullptr
+        ));
 
         if (isMobileHost()) {
-            if (m_launcher) {
-                m_launcher->setVisible(showFloatingLauncher());
-                m_launcher->setScale(m_launcherScale);
-            }
+            refreshLauncher();
         }
         else {
             runAction(CCSequence::create(
@@ -7030,6 +7372,12 @@ finally {
     }
 
     void AfterflowOverlay::popupTick(float) {
+        // a window resize used to leave the deck and launcher at the old geometry
+        // until the panel was reopened; relayout as soon as the size actually moves
+        auto currentWinSize = CCDirector::get()->getWinSize();
+        if (currentWinSize.width != m_lastLayoutWinSize.width || currentWinSize.height != m_lastLayoutWinSize.height) {
+            layout();
+        }
         auto* scene = CCScene::get();
         bool popupOpen = false;
         if (scene) {
@@ -7068,9 +7416,7 @@ finally {
         if (m_scrim && !m_isOpen) {
             m_scrim->setVisible(false);
         }
-        if (m_launcher) {
-            m_launcher->setVisible(showFloatingLauncher() && !m_isOpen);
-        }
+        refreshLauncher();
     }
 
     void AfterflowOverlay::onExit() {
@@ -7080,6 +7426,8 @@ finally {
         g_stageKeyCapture = false;
         m_isOpen = false;
         m_didPauseForPanel = false;
+        m_resumeDeferred = false;
+        m_launcherTouch = nullptr;
         m_isDraggingLauncher = false;
         m_pressedTarget = HitTarget::None;
         m_pressedNode = nullptr;
@@ -7112,7 +7460,7 @@ finally {
             }
             return false;
         }
-        if (overDeck && m_activeTab != 0) {
+        if (!overDeck || m_activeTab != 0) {
             return false;
         }
         m_logScroll += steps;
@@ -7203,6 +7551,42 @@ finally {
             float deltaY = local.y - m_launcherPosition.y;
             float const launcherReach = 38.f * m_launcherScale;
             if (deltaX * deltaX + deltaY * deltaY <= launcherReach * launcherReach) {
+                // a second finger landing on the float while the first is dragging:
+                // claim it silently instead of resetting the drag/tap state under it
+                if (m_launcherTouch && m_launcherTouch != touch) {
+                    return true;
+                }
+                // this float is only loose where it does not cover a game button. if it does, a
+                // quick tap goes to the game and only a hold opens the panel, so the play button
+                // underneath is never swallowed (a drag still moves the float whenever it starts).
+                // the touch is claimed either way (swallow delegate), so the press is handed to
+                // the game explicitly here and released again on end/cancel below
+                m_launcherOverGameButton = !m_inPauseMenu && isGameplayButtonUnderPoint(CCScene::get(), touch->getLocation());
+                if (m_launcherOverGameButton) {
+                    if (auto* gameLayer = GameManager::get()->m_playLayer) {
+                        // never forward in two-player levels: the button under the float
+                        // could be player 2's, and a forced player-1 press would be wrong
+                        // (and could stick once superseded by P2's own tap)
+                        bool const twoPlayer = gameLayer->m_level && gameLayer->m_level->m_twoPlayerMode;
+                        if (!gameLayer->m_isPaused && !twoPlayer) {
+                            // a tap on the float is player 1's tap anywhere; force it so
+                            // a stale isFirstPlayer (e.g. last tap was P2's in a 2P level)
+                            // cannot route this press to the wrong player
+                            bool const wasFirstPlayer = state.isFirstPlayer;
+                            state.isFirstPlayer = true;
+                            sendButton(gameLayer, true);
+                            state.isFirstPlayer = wasFirstPlayer;
+                            // keep the tracked real flag in step, or deliverPending
+                            // would release this forwarded press on the very next tick
+                            state.hasRealInput = true;
+                            state.forwardedPressOwned = true;
+                            state.forwardedPressSuperseded = false;
+                            m_launcherForwardedPress = true;
+                        }
+                    }
+                }
+                m_launcherTapStart = std::chrono::steady_clock::now();
+                m_launcherTouch = touch;
                 m_isDraggingLauncher = true;
                 m_launcherMoved = false;
                 m_launcherDragStart = local;
@@ -7220,11 +7604,17 @@ finally {
             return;
         }
         if (m_isDraggingLauncher) {
+            if (touch != m_launcherTouch) {
+                return;
+            }
             CCPoint local = convertTouchToNodeSpace(touch);
             float deltaX = local.x - m_launcherDragStart.x;
             float deltaY = local.y - m_launcherDragStart.y;
-            if (deltaX * deltaX + deltaY * deltaY > 64.f) {
+            if (!m_launcherMoved && deltaX * deltaX + deltaY * deltaY > 64.f) {
                 m_launcherMoved = true;
+                // becoming a drag, not a tap: hand the forwarded press back now
+                // instead of holding the game button down for the whole drag
+                releaseForwardedLauncherPress();
             }
             m_launcherPosition = clampLauncherPosition(CCPoint(local.x + m_launcherDragOffset.x, local.y + m_launcherDragOffset.y));
             m_launcher->setPosition(m_launcherPosition);
@@ -7295,7 +7685,7 @@ finally {
             return;
         }
 
-        if (m_isOpen && m_pressedTarget != HitTarget::None) {
+        if (m_isOpen && m_pressedTarget != HitTarget::None && m_pressedTarget != HitTarget::Outside) {
             CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
             int stageSlot = -1;
             HitTarget target = hitTest(deckPoint, &stageSlot);
@@ -7306,17 +7696,49 @@ finally {
         }
     }
 
+    void AfterflowOverlay::releaseForwardedLauncherPress() {
+        if (!m_launcherForwardedPress) {
+            return;
+        }
+        m_launcherForwardedPress = false;
+        state.forwardedPressOwned = false;
+        // if a real touch took over while this one was down (multi-touch),
+        // intercept owns the flags now: releasing here would kill that hold
+        if (!state.forwardedPressSuperseded) {
+            if (auto* gameLayer = GameManager::get()->m_playLayer) {
+                bool const wasFirstPlayer = state.isFirstPlayer;
+                state.isFirstPlayer = true;
+                sendButton(gameLayer, false);
+                state.isFirstPlayer = wasFirstPlayer;
+            }
+            state.hasRealInput = false;
+        }
+        state.forwardedPressSuperseded = false;
+    }
+
     void AfterflowOverlay::ccTouchEnded(CCTouch* touch, CCEvent*) {
         if (!touch) {
             return;
         }
         if (m_isDraggingLauncher) {
+            if (touch != m_launcherTouch) {
+                return;
+            }
+            m_launcherTouch = nullptr;
             m_isDraggingLauncher = false;
             if (m_launcher) {
                 m_launcher->setScale(m_launcherScale);
             }
+            releaseForwardedLauncherPress();
+            float const heldSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - m_launcherTapStart).count();
+            bool const overGameButton = m_launcherOverGameButton;
+            m_launcherOverGameButton = false;
             if (m_launcherMoved) {
                 saveLauncherPosition();
+            }
+            else if (overGameButton && heldSeconds < LAUNCHER_TAP_GUARD_SECONDS) {
+                // the tap was meant for the game button hiding under the float
+                return;
             }
             else {
                 openPanel();
@@ -7424,7 +7846,12 @@ finally {
         m_pressedTarget = HitTarget::None;
         if (target == HitTarget::Outside) {
             restorePressed();
-            closePanel();
+            // only a release that is still outside closes: pressing out there and
+            // dragging in over a button must not dismiss the panel under the finger
+            CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
+            if (!CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT).containsPoint(deckPoint)) {
+                closePanel();
+            }
             return;
         }
         if (target != HitTarget::None) {
@@ -7441,7 +7868,7 @@ finally {
         restorePressed();
     }
 
-    void AfterflowOverlay::ccTouchCancelled(CCTouch*, CCEvent*) {
+    void AfterflowOverlay::ccTouchCancelled(CCTouch* touch, CCEvent*) {
         m_logDragging = false;
         m_logDragMoved = false;
         m_logViewDragging = false;
@@ -7452,10 +7879,18 @@ finally {
             saveCustomStages();
         }
         if (m_isDraggingLauncher) {
+            if (touch != m_launcherTouch) {
+                return;
+            }
+            m_launcherTouch = nullptr;
             m_isDraggingLauncher = false;
             if (m_launcher) {
                 m_launcher->setScale(m_launcherScale);
             }
+            // a cancelled touch never reaches ccTouchEnded's release, so hand the
+            // forwarded press back here or the game button would stick down
+            m_launcherOverGameButton = false;
+            releaseForwardedLauncherPress();
             if (m_launcherMoved) {
                 saveLauncherPosition();
             }
@@ -7914,6 +8349,8 @@ finally {
             // this ran after the label was built and threw the font scale away, which is why
             // the tab row never got smaller with the rest of the ui
             label->setScale(TAB_LABEL_SCALE * getUIFontScale());
+            // long translations must stay inside their slot, not bleed into the next tab
+            fitLabelToWidth(label, TAB_SLOT_WIDTH - 10.f);
         }
     }
 
@@ -8012,6 +8449,8 @@ finally {
     }
 
     void AfterflowOverlay::beginTickEdit(int row) {
+        // typing into a tick field must not also feed an armed stage-key capture
+        cancelStageKeyCapture();
         if (row < 0 || row > 1 || !m_tickInputs[row] || !customStageFor(state.stageIndex)) {
             return;
         }
@@ -8202,6 +8641,11 @@ finally {
                 }
             }
         }
+        // the footer strip is tab-independent: chips and the terminal shortcut sit
+        // under the card on every page
+        if (m_terminalButton && m_terminalButton->isVisible() && CCRect(TERMINAL_X, TERMINAL_Y, TERMINAL_WIDTH, TERMINAL_HEIGHT).containsPoint(point)) {
+            return HitTarget::Terminal;
+        }
         return HitTarget::None;
     }
 
@@ -8277,7 +8721,6 @@ finally {
             int const base = before > 0 ? before : stageTicksForMode(index);
             int const next = clampModeTicks(base + modeDeltas[which]);
             setModeTicksAt(index, next);
-            setConfigStatus(fmt::format("{} -> {} ticks", MODE_TICK_NAMES[index], next).c_str(), true);
             refresh();
             return;
         }
@@ -8289,10 +8732,7 @@ finally {
         }
 
         if (target == HitTarget::ModeTicksAuto) {
-            int const cleared = clearModeTicks();
-            if (cleared > 0) {
-                setConfigStatus("every mode follows the stage again", true);
-            }
+            clearModeTicks();
             refresh();
             return;
         }
@@ -8323,7 +8763,7 @@ finally {
                 double value = Mod::get()->getSettingValue<double>(key) + (plus ? 0.05 : -0.05);
                 value = std::round(std::clamp(value, low, high) * 100.0) / 100.0;
                 Mod::get()->setSettingValue<double>(key, value);
-                rebuildDeck();
+                // the scale listeners queue the rebuild; an explicit one here doubled it
             }
             return;
         }
@@ -8332,22 +8772,15 @@ finally {
             int const cell = m_pressedStageSlot;
             if (cell == 0) {
                 Mod::get()->setSettingValue<bool>("ui-glow", !getUIGlow());
-                rebuildDeck();
             }
             else if (cell == 3) {
                 bool const glassOn = !getUIGlass();
                 Mod::get()->setSettingValue<bool>("ui-glass", glassOn);
-                // the backdrop must exist before any glass surface first draws through it; the
-                // programs and the backdrop are both built on a tick, so the deck draws flat until then
-                if (glassOn) {
-                    glass::captureBackdropWhenReady(this);
-                }
-                rebuildDeck();
+                // the glass listener rebuilds and captures the backdrop when ready
             }
             else if (cell == 4) {
                 int const next = (uiLanguage() + 1) % LANG_COUNT;
                 Mod::get()->setSettingValue<std::string>("ui-language", uiLanguageName(next));
-                rebuildDeck();
             }
             return;
         }
@@ -8463,17 +8896,17 @@ finally {
             robotHoldHistory.pick(20, 50)
         );
         bool ok = geode::utils::clipboard::write(text.c_str());
-        setConfigStatus(ok ? "exported to clipboard" : "export failed", ok);
+        setConfigStatus(ok ? tr("exported to clipboard") : tr("export failed"), ok);
     }
 
     void AfterflowOverlay::importConfig() {
         std::string text = geode::utils::clipboard::read();
         if (text.empty()) {
-            setConfigStatus("clipboard is empty", false);
+            setConfigStatus(tr("clipboard is empty"), false);
             return;
         }
         if (text.find('{') == std::string::npos) {
-            setConfigStatus("clipboard is not a config", false);
+            setConfigStatus(tr("clipboard is not a config"), false);
             return;
         }
 
@@ -8513,11 +8946,11 @@ finally {
         }
 
         if (applied == 0) {
-            setConfigStatus("no known keys found", false);
+            setConfigStatus(tr("no known keys found"), false);
             return;
         }
 
-        setConfigStatus(fmt::format("imported {} values", applied), true);
+        setConfigStatus(trFormat(tr("imported {0} values"), applied), true);
         refresh();
     }
 
@@ -8533,7 +8966,7 @@ finally {
                     int value = 0;
                     for (size_t d = 0; d < piece.size(); ++d) {
                         char c = piece[d];
-                        if (c >= '0' && c <= '9') { value = value * 10 + (c - '0'); }
+                        if (c >= '0' && c <= '9') { if (value <= 100000) { value = value * 10 + (c - '0'); } }
                     }
                     m_modeSlots.push_back(std::clamp(value, 0, 7));
                 }
@@ -8647,13 +9080,20 @@ finally {
         }
         bool didCopy = geode::utils::clipboard::write(text.c_str());
         if (m_copyLabel) {
+            // the feedback word is wider than "copy" in every language: reset to the
+            // button's built scale, swap the text, then fit it back inside the button
+            auto fitCopyLabel = [this](std::string const& word) {
+                m_copyLabel->setScale(0.60f * getUIFontScale());
+                m_copyLabel->setString(uiText(word).c_str());
+                fitLabelToWidth(m_copyLabel, COPY_WIDTH - 12.f);
+            };
             m_copyLabel->stopAllActions();
-            m_copyLabel->setString(uiText(tr(didCopy ? "copied" : "failed")).c_str());
+            fitCopyLabel(tr(didCopy ? "copied" : "failed"));
             m_copyLabel->runAction(CCSequence::create(
                 CCDelayTime::create(1.2f),
-                CallFuncExt::create([this] {
+                CallFuncExt::create([this, fitCopyLabel] {
                     if (m_copyLabel) {
-                        m_copyLabel->setString(uiText(tr("copy")).c_str());
+                        fitCopyLabel(tr("copy"));
                     }
                 }),
                 nullptr
@@ -8707,9 +9147,19 @@ finally {
     }
 
     void AfterflowOverlay::pauseForPanel() {
-        m_didPauseForPanel = false;
         auto* gameLayer = GameManager::get()->m_playLayer;
-        if (!gameLayer || gameLayer->m_isPaused) {
+        if (!gameLayer) {
+            m_didPauseForPanel = false;
+            return;
+        }
+        if (gameLayer->m_isPaused) {
+            // already paused. if a deferred resume from the last close is still pending
+            // this pause is ours and the flag must survive a reopen inside that window,
+            // or the next close would leave the game paused forever. a pause the user
+            // opened themselves has no deferred resume pending and keeps the flag clear
+            if (!m_resumeDeferred) {
+                m_didPauseForPanel = false;
+            }
             return;
         }
         m_didPauseForPanel = true;
@@ -8869,7 +9319,9 @@ finally {
     }
 
     void toggleAfterflowPanel() {
-        if (inEditor() || g_stageKeyCapture) {
+        // g_stageKeyCapture deliberately not blocking here: overlay->togglePanel()
+        // already cancels an armed capture, which was unreachable while this returned
+        if (inEditor()) {
             return;
         }
         auto* scene = CCScene::get();
@@ -8905,6 +9357,22 @@ finally {
         state.wasAutoReleased = false;
         state.ghostLayerBaseIndex = 0;
         state.pathDrawNode = nullptr;
+        // snapshots hold raw pointers into the level being torn down; every sim exit
+        // restores and clears them today, but a teardown between sims must not leave
+        // the next level's first restoreObjects writing into freed objects
+        state.objectSnapshots.clear();
+        state.simulationUsedObjects.clear();
+        state.usedOrbs.clear();
+        state.boostedOrbs.clear();
+        state.simulationDisabledObjects.clear();
+        state.harmlessObjects.clear();
+        state.probeOrbCandidates.clear();
+        state.intendedOrbObject = nullptr;
+        state.pressOrbRingObject = nullptr;
+        state.firstOrbRingObject = nullptr;
+        state.firstOrbPlayerObject = nullptr;
+        state.forwardedPressOwned = false;
+        state.forwardedPressSuperseded = false;
         resetPending();
     }
 
@@ -8993,7 +9461,7 @@ finally {
         ghostPlayer->m_wasJumpBuffered = realPlayer->m_wasJumpBuffered;
         ghostPlayer->m_stateJumpBuffered = realPlayer->m_stateJumpBuffered;
         ghostPlayer->m_stateRingJump = realPlayer->m_stateRingJump;
-        ghostPlayer->m_stateRingJump2 = realPlayer->m_stateRingJump2;
+        ghostPlayer->m_statePreJump = realPlayer->m_statePreJump;
         ghostPlayer->m_wasRobotJump = realPlayer->m_wasRobotJump;
         ghostPlayer->m_touchedRing = realPlayer->m_touchedRing;
         ghostPlayer->m_touchedPad = realPlayer->m_touchedPad;
@@ -9033,9 +9501,9 @@ finally {
         ghostPlayer->m_isGoingLeft = realPlayer->m_isGoingLeft;
         ghostPlayer->m_isSideways = realPlayer->m_isSideways;
         ghostPlayer->m_reverseSync = realPlayer->m_reverseSync;
-        ghostPlayer->m_reverseRelated = realPlayer->m_reverseRelated;
+        ghostPlayer->m_reverseCooldown = realPlayer->m_reverseCooldown;
         ghostPlayer->m_maybeReverseSpeed = realPlayer->m_maybeReverseSpeed;
-        ghostPlayer->m_maybeReverseAcceleration = realPlayer->m_maybeReverseAcceleration;
+        ghostPlayer->m_reverseSyncStep = realPlayer->m_reverseSyncStep;
         ghostPlayer->m_speedMultiplier = realPlayer->m_speedMultiplier;
         ghostPlayer->m_gravity = realPlayer->m_gravity;
         ghostPlayer->m_yStart = realPlayer->m_yStart;
@@ -9050,34 +9518,34 @@ finally {
         ghostPlayer->m_fallSpeed = realPlayer->m_fallSpeed;
         ghostPlayer->m_yVelocityBeforeSlope = realPlayer->m_yVelocityBeforeSlope;
         ghostPlayer->m_yVelocityRelated = realPlayer->m_yVelocityRelated;
-        ghostPlayer->m_yVelocityRelated3 = realPlayer->m_yVelocityRelated3;
+        ghostPlayer->m_diagonalYStep = realPlayer->m_diagonalYStep;
         ghostPlayer->m_groundYVelocity = realPlayer->m_groundYVelocity;
         ghostPlayer->m_accelerationOrSpeed = realPlayer->m_accelerationOrSpeed;
         ghostPlayer->m_isAccelerating = realPlayer->m_isAccelerating;
-        ghostPlayer->m_maybeIsFalling = realPlayer->m_maybeIsFalling;
-        ghostPlayer->m_isOnGround2 = realPlayer->m_isOnGround2;
-        ghostPlayer->m_isOnGround3 = realPlayer->m_isOnGround3;
-        ghostPlayer->m_isOnGround4 = realPlayer->m_isOnGround4;
+        ghostPlayer->m_hasStartedFalling = realPlayer->m_hasStartedFalling;
+        ghostPlayer->m_touchingGround = realPlayer->m_touchingGround;
+        ghostPlayer->m_landedSinceFlip = realPlayer->m_landedSinceFlip;
+        ghostPlayer->m_wasTouchingGround = realPlayer->m_wasTouchingGround;
         ghostPlayer->m_stateOnGround = realPlayer->m_stateOnGround;
         ghostPlayer->m_lastLandTime = realPlayer->m_lastLandTime;
         ghostPlayer->m_lastJumpTime = realPlayer->m_lastJumpTime;
         ghostPlayer->m_lastFlipTime = realPlayer->m_lastFlipTime;
         ghostPlayer->m_lastSpiderFlipTime = realPlayer->m_lastSpiderFlipTime;
         ghostPlayer->m_lastGroundedPos = realPlayer->m_lastGroundedPos;
-        ghostPlayer->m_blackOrbRelated = realPlayer->m_blackOrbRelated;
-        ghostPlayer->m_padRingRelated = realPlayer->m_padRingRelated;
-        ghostPlayer->m_ringJumpRelated = realPlayer->m_ringJumpRelated;
+        ghostPlayer->m_lastSlopeSnapOffset = realPlayer->m_lastSlopeSnapOffset;
+        ghostPlayer->m_ringJumpedSincePress = realPlayer->m_ringJumpedSincePress;
+        ghostPlayer->m_usedRingThisStep = realPlayer->m_usedRingThisStep;
 
         ghostPlayer->m_isOnSlope = realPlayer->m_isOnSlope;
         ghostPlayer->m_wasOnSlope = realPlayer->m_wasOnSlope;
         ghostPlayer->m_slopeVelocity = realPlayer->m_slopeVelocity;
-        ghostPlayer->m_maybeUpsideDownSlope = realPlayer->m_maybeUpsideDownSlope;
+        ghostPlayer->m_slopeResnapped = realPlayer->m_slopeResnapped;
         ghostPlayer->m_currentSlope = realPlayer->m_currentSlope;
         ghostPlayer->m_currentSlope2 = realPlayer->m_currentSlope2;
         ghostPlayer->m_currentPotentialSlope = realPlayer->m_currentPotentialSlope;
         ghostPlayer->m_isCollidingWithSlope = realPlayer->m_isCollidingWithSlope;
         ghostPlayer->m_collidingWithSlopeId = realPlayer->m_collidingWithSlopeId;
-        ghostPlayer->m_slopeFlipGravityRelated = realPlayer->m_slopeFlipGravityRelated;
+        ghostPlayer->m_slopeIsDownhill = realPlayer->m_slopeIsDownhill;
         ghostPlayer->m_slopeAngle = realPlayer->m_slopeAngle;
         ghostPlayer->m_slopeAngleRadians = realPlayer->m_slopeAngleRadians;
         ghostPlayer->m_slopeRotation = realPlayer->m_slopeRotation;
@@ -9087,6 +9555,49 @@ finally {
         ghostPlayer->m_slopeEndTime = realPlayer->m_slopeEndTime;
         ghostPlayer->m_slopeSlidingMaybeRotated = realPlayer->m_slopeSlidingMaybeRotated;
         ghostPlayer->m_stateDartSlide = realPlayer->m_stateDartSlide;
+
+        // the rest of the 2.2091 player fields: ghosts persist between sims, so anything
+        // not copied here starts every simulation from the previous attempt's leftovers
+        // (slope snap state and reverse cooldowns are the ones that skew the first ticks)
+        ghostPlayer->m_isSecondPlayer = realPlayer->m_isSecondPlayer;
+        ghostPlayer->m_isDead = realPlayer->m_isDead;
+        ghostPlayer->m_lastSlopeSnapY = realPlayer->m_lastSlopeSnapY;
+        ghostPlayer->m_lastSlopeSnapAtFarEdge = realPlayer->m_lastSlopeSnapAtFarEdge;
+        ghostPlayer->m_lastSlopeSnapAtNearEdge = realPlayer->m_lastSlopeSnapAtNearEdge;
+        ghostPlayer->m_slopeCenterOffset = realPlayer->m_slopeCenterOffset;
+        ghostPlayer->m_noPotentialSlope = realPlayer->m_noPotentialSlope;
+        ghostPlayer->m_ballRollSpeed = realPlayer->m_ballRollSpeed;
+        ghostPlayer->m_groundObjectMaterial = realPlayer->m_groundObjectMaterial;
+        ghostPlayer->m_isRising = realPlayer->m_isRising;
+        ghostPlayer->m_decelerationRamp = realPlayer->m_decelerationRamp;
+        ghostPlayer->m_brokeBlockSincePress = realPlayer->m_brokeBlockSincePress;
+        ghostPlayer->m_prevCollisionTop = realPlayer->m_prevCollisionTop;
+        ghostPlayer->m_prevCollisionBottom = realPlayer->m_prevCollisionBottom;
+        ghostPlayer->m_collidingWithLeft = realPlayer->m_collidingWithLeft;
+        ghostPlayer->m_collidingWithRight = realPlayer->m_collidingWithRight;
+        ghostPlayer->m_touchedForceIds = realPlayer->m_touchedForceIds;
+        ghostPlayer->m_inputsLocked = realPlayer->m_inputsLocked;
+        ghostPlayer->m_controlsDisabled = realPlayer->m_controlsDisabled;
+        ghostPlayer->m_isLocked = realPlayer->m_isLocked;
+        ghostPlayer->m_ignoreDamage = realPlayer->m_ignoreDamage;
+        ghostPlayer->m_isOutOfBounds = realPlayer->m_isOutOfBounds;
+        ghostPlayer->m_fallStartY = realPlayer->m_fallStartY;
+        ghostPlayer->m_lastPortalPos = realPlayer->m_lastPortalPos;
+        ghostPlayer->m_wasTeleported = realPlayer->m_wasTeleported;
+        ghostPlayer->m_potentialSlopeMap = realPlayer->m_potentialSlopeMap;
+        ghostPlayer->m_playerFollowFloats = realPlayer->m_playerFollowFloats;
+        ghostPlayer->m_followRelated = realPlayer->m_followRelated;
+        ghostPlayer->m_followSampleTimer = realPlayer->m_followSampleTimer;
+        // checkpoint scalars: without these the ghost's interval check fires on its
+        // first practice ticks (lastCheckpointTime=0 vs copied totalTime) — placement
+        // itself is gated in the PlayerObject hook below, the scalars keep the rest
+        // of the ghost's checkpoint logic reading the real player's state
+        ghostPlayer->m_lastCheckpointTime = realPlayer->m_lastCheckpointTime;
+        ghostPlayer->m_shouldTryPlacingCheckpoint = realPlayer->m_shouldTryPlacingCheckpoint;
+        ghostPlayer->m_canPlaceCheckpoint = realPlayer->m_canPlaceCheckpoint;
+        ghostPlayer->m_quickCheckpointMode = realPlayer->m_quickCheckpointMode;
+        ghostPlayer->m_onFlyCheckpointTries = realPlayer->m_onFlyCheckpointTries;
+        ghostPlayer->m_pendingCheckpoint = realPlayer->m_pendingCheckpoint;
 
         ghostPlayer->m_lastGroundObject = realPlayer->m_lastGroundObject;
         ghostPlayer->m_preLastGroundObject = realPlayer->m_preLastGroundObject;
@@ -9119,7 +9630,7 @@ finally {
         ghostPlayer->m_stateFlipGravity = realPlayer->m_stateFlipGravity;
         ghostPlayer->m_stateNoAutoJump = realPlayer->m_stateNoAutoJump;
         ghostPlayer->m_stateScale = realPlayer->m_stateScale;
-        ghostPlayer->m_maybeStateForce2 = realPlayer->m_maybeStateForce2;
+        ghostPlayer->m_stateNoWallPush = realPlayer->m_stateNoWallPush;
     }
 
     InputKind kindOf(PlayerObject* playerObject) {
@@ -9248,10 +9759,8 @@ finally {
     int simulate(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int delayTicks, bool isDown, int horizonTicks, int releaseAfterTicks,
         int stopAtTick, SimEnd* simulationEnd) {
         *simulationEnd = SimEnd::Ok;
-        if (!state.ghostPlayer1 || !player1) {
-            return horizonTicks;
-        }
-        state.isSimulating = true;
+        // reset the orb-probe outputs even on the early return below, or alignOrb reads
+        // last level's ring pointer as if this level's ghost had just touched it
         state.hasGhostDied = false;
         state.hasGhostHitPortal = false;
         state.firstOrbTouchTick = -1;
@@ -9263,6 +9772,10 @@ finally {
         state.orbCloseDistanceSquared = 0.f;
         state.pressOrbRingObject = nullptr;
         state.inputTickIndex = delayTicks;
+        if (!state.ghostPlayer1 || !player1) {
+            return horizonTicks;
+        }
+        state.isSimulating = true;
 
         bool isSecondPlayer = isDual && state.ghostPlayer2 && player2;
         state.hasRealRectangle = state.ignoreTouchingObjects;
@@ -9535,6 +10048,9 @@ finally {
             int timingHigh = std::min(closeTick + st(4), maxDelayTicks);
             int timingBestResult = -1;
             for (int timingDelay = timingLow; timingDelay <= timingHigh; ++timingDelay) {
+                if (clickMs() > state.budgetMilliseconds) {
+                    break;
+                }
                 int timingResult = simulate(gameLayer, player1, player2, isDual, timingDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
                 bool isTimingOrbUsed = state.pressOrbRingObject == currentRing;
                 if (state.explainEnabled) {
@@ -9564,6 +10080,9 @@ finally {
             int nearLow = std::max(1, targetCloseTick);
             int nearHigh = std::min(targetCloseTick + st(4), maxDelayTicks);
             for (int nearDelay = nearLow; nearDelay <= nearHigh; ++nearDelay) {
+                if (clickMs() > state.budgetMilliseconds) {
+                    break;
+                }
                 int nearResult = simulate(gameLayer, player1, player2, isDual, nearDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
                 bool isNearOrbUsed = state.pressOrbRingObject == targetProbe->ringObject;
                 if (state.explainEnabled) {
@@ -9920,6 +10439,11 @@ finally {
     }
 
     bool intercept(GJBaseGameLayer* baseGameLayer, bool isDown, bool isFirstPlayer) {
+        // a real touch arrived while the launcher's forwarded press is still down:
+        // the launcher must not release (or clear flags) under this finger later
+        if (state.forwardedPressOwned) {
+            state.forwardedPressSuperseded = true;
+        }
         if (inEditor()) {
             state.hasAppliedInput = isDown;
             return false;
@@ -9932,20 +10456,28 @@ finally {
         }
 
         if (playLayer->m_isPaused) {
+            // track the finger while paused too, or a release that lands here leaves
+            // hasRealInput stale and resume synthesizes a press nobody made
+            state.hasRealInput = isDown;
             state.hasAppliedInput = isDown;
             return false;
         }
 
         auto* gameLevel = playLayer->m_level;
         bool isTwoPlayer = gameLevel && gameLevel->m_twoPlayerMode;
-        if (isTwoPlayer && !isFirstPlayer && playLayer->m_gameState.m_isDualMode) {
-            return false;
-        }
         bool isDual = !isTwoPlayer && playLayer->m_gameState.m_isDualMode && playLayer->m_player2;
 
         state.isFirstPlayer = isFirstPlayer;
         state.hasRealInput = isDown;
         state.intendedOrbObject = nullptr;
+        if (isTwoPlayer) {
+            // the queue and the input flags are single shared slots with no player id, so
+            // buffering either player here would fire the other player's queued press.
+            // two-player levels always play raw instead of sharing that state.
+            resetPending();
+            state.hasAppliedInput = isDown;
+            return false;
+        }
         if (!state.isEnabled) {
             state.hasAppliedInput = isDown;
             return false;
@@ -10025,7 +10557,13 @@ finally {
 
         if (!state.queuedInputs.empty()) {
             int afterTicks = state.queuedInputs.back().ticksRemaining;
-            queueInput(std::max(state.inputShiftTicks - earlyTicks, afterTicks), isDown);
+            int delayTicks = state.inputShiftTicks - earlyTicks;
+            // never land on the same tick as the queued input before it: back-to-back
+            // deliver in one update would collapse a press+release into a zero-length tap
+            if (delayTicks <= afterTicks) {
+                delayTicks = afterTicks + 1;
+            }
+            queueInput(delayTicks, isDown);
             return true;
         }
 
@@ -10043,7 +10581,7 @@ finally {
                 if (state.releaseShiftTicks > 0) {
                     state.inputShiftTicks = state.releaseShiftTicks;
                     state.releaseShiftTicks = 0;
-                    queueInput(state.inputShiftTicks, false);
+                    queueInput(state.inputShiftTicks - earlyTicks, false);
                     return true;
                 }
                 state.hasAppliedInput = false;
@@ -10150,7 +10688,9 @@ finally {
             state.retapTick = -1;
             state.orbClickEnabled = false;
             simulate(playLayer, player1, player2, isDual, savedTick, isDown, verificationHorizonTicks, -1, verificationHorizonTicks, &verificationEnd);
-            if (state.pressOrbRingObject != state.intendedOrbObject) {
+            // only reject when alignOrb actually picked a ring: with no intended ring a
+            // delayed press that arcs into an orb is a legitimate save, not a wrong orb
+            if (state.intendedOrbObject && state.pressOrbRingObject != state.intendedOrbObject) {
                 if (state.explainEnabled) {
                     say("orb save +{}t rejected: press would use {}, not the clicked orb", savedTick,
                         state.pressOrbRingObject ? "a different ring" : "no ring");
@@ -10240,6 +10780,12 @@ finally {
     }
 
     void startCycleWatcher() {
+        // one watcher per process, however often load paths re-run
+        static bool watcherStarted = false;
+        if (watcherStarted) {
+            return;
+        }
+        watcherStarted = true;
         std::error_code errorCode;
         std::filesystem::remove(cycleTriggerPath(), errorCode);
         try {
@@ -10332,6 +10878,9 @@ $on_mod(Loaded) {
         // this is where the editor lookup and the overlay are set up.
         g_currentScene = scene;
         g_currentSceneIsEditor = scene && findDescendant<LevelEditorLayer>(scene) != nullptr;
+        // keep the sticky editor flag in step with the scene that actually arrived, so a
+        // missed editor exit/init can never wedge the keybinds off for the whole session
+        g_inEditor = g_currentSceneIsEditor;
         // the overlay of the previous scene goes away with that scene
         g_afterflowOverlay = nullptr;
         g_afterflowOverlayScene = nullptr;
@@ -10343,39 +10892,78 @@ $on_mod(Loaded) {
         if (!enabled) {
             closeTerminal();
         }
+        // the panel button follows the same switch, live
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
+    // both floating-button switches apply where they are read: the in-game float via
+    // the overlay launcher, the pause-menu one via the pause layer's own button
+    static auto gameButtonListener = listenForSettingChanges<bool>("mobile-floating-button-in-game", [](bool) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->refreshLauncherVisibility();
+        }
+    });
+    static auto pauseButtonListener = listenForSettingChanges<bool>("mobile-floating-button-pause-menu", [](bool enabled) {
+        auto* scene = CCScene::get();
+        if (!scene) {
+            return;
+        }
+        if (auto* pauseLayer = findDescendant<PauseLayer>(scene)) {
+            if (auto* button = pauseLayer->getChildByID("afterflow-pause-button"_spr)) {
+                button->setVisible(enabled);
+            }
+        }
     });
     static auto primaryColorListener = listenForSettingChanges<ccColor3B>("ui-primary-color", [](ccColor3B) {
         if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
         }
     });
     static auto secondaryColorListener = listenForSettingChanges<ccColor3B>("ui-secondary-color", [](ccColor3B) {
         if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
+        }
+    });
+    // surface and text colors feed the same deck, so they rebuild live like the accents do;
+    // without a listener they only took effect on the next manual rebuild
+    static auto surfaceColorListener = listenForSettingChanges<ccColor3B>("ui-surface-color", [](ccColor3B) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
+    static auto textColorListener = listenForSettingChanges<ccColor3B>("ui-text-color", [](ccColor3B) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
+    static auto glowListener = listenForSettingChanges<bool>("ui-glow", [](bool) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
         }
     });
     static auto panelScaleListener = listenForSettingChanges<double>("ui-panel-scale", [](double) {
         if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
         }
     });
     // the whole deck is built with the strings of the active language, and the labels also
     // switch font, so a language change needs a full rebuild
     static auto languageListener = listenForSettingChanges<std::string>("ui-language", [](std::string const&) {
         if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
         }
     });
     static auto fontScaleListener = listenForSettingChanges<double>("ui-font-scale", [](double) {
         if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
         }
     });
     static auto glassListener = listenForSettingChanges<bool>("ui-glass", [](bool glassOn) {
         // the panel has to be hidden while the backdrop is grabbed, or the glass would mirror itself
         auto* overlay = activeAfterflowOverlay();
         if (overlay) {
-            overlay->rebuildDeck();
+            overlay->queueRebuildDeck();
         }
         if (glassOn) {
             // a setting change is not a place to compile a shader either: without the programs the
@@ -10384,7 +10972,12 @@ $on_mod(Loaded) {
         }
     });
     (void)primaryColorListener;
+    (void)gameButtonListener;
+    (void)pauseButtonListener;
     (void)secondaryColorListener;
+    (void)surfaceColorListener;
+    (void)textColorListener;
+    (void)glowListener;
     (void)panelScaleListener;
     (void)languageListener;
     (void)fontScaleListener;
@@ -10422,8 +11015,15 @@ class $modify(BufPlayLayer, PlayLayer) {
         if (!playerObject || wasAlreadyDead || !playerObject->m_isDead) {
             return;
         }
+        // in two-player levels the shared flags track whichever player tapped last;
+        // clearing one side here would make deliverPending synthesize a press or
+        // release for the wrong player, so leave the (equal) flags alone there
+        if (m_level && m_level->m_twoPlayerMode) {
+            return;
+        }
         resetPending();
         state.hasAppliedInput = false;
+        state.hasRealInput = false;
         state.rapidInputTicks = 0;
         forgetPress();
     }
@@ -10439,6 +11039,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         auto* ghost1 = makeGhost(this);
         auto* ghost2 = makeGhost(this);
         if (!ghost1 || !ghost2 || !state.ghostRenderLayer) {
+            // the ghosts that did get created are only in these locals: park them in the slots
+            // so dropGhosts releases their manual retain instead of leaking a player per level
+            state.ghostPlayer1 = ghost1;
+            state.ghostPlayer2 = ghost2;
             dropGhosts();
             log::warn("afterflow: could not create buffer players, buffering disabled for this level");
         }
@@ -10470,6 +11074,7 @@ class $modify(BufPlayLayer, PlayLayer) {
     void resetLevel() {
         resetPending();
         forgetPress();
+        state.hasRealInput = false;
         state.hasAppliedInput = false;
         state.wasAutoReleased = false;
         PlayLayer::resetLevel();
@@ -10487,6 +11092,10 @@ class $modify(BufPlayLayer, PlayLayer) {
 
     void resume() {
         resetPending();
+        // flags deliberately not resynced here: a finger still held through the pause
+        // must re-apply via deliverPending's sync, and releases that were delivered
+        // while paused already updated both flags in intercept's paused branch.
+        // (Resyncing real=applied here silently ate holds that spanned the pause.)
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
         state.wasAutoReleased = false;
@@ -10611,7 +11220,7 @@ public:
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!touch || !m_face) {
+        if (!touch || !m_face || !isVisible()) {
             return false;
         }
         CCPoint local = convertTouchToNodeSpace(touch);
@@ -10653,6 +11262,10 @@ public:
             return;
         }
         m_dragging = false;
+        if (!isVisible()) {
+            // hidden mid-press (setting toggled): never toggle the panel on lift
+            return;
+        }
         if (m_face) {
             m_face->stopAllActions();
             m_face->runAction(CCScaleTo::create(0.1f, 1.f));
@@ -10756,6 +11369,21 @@ private:
 };
 
 class $modify(BufPauseLayer, PauseLayer) {
+    void onEnter() {
+        PauseLayer::onEnter();
+        // the same float serves the run and the pause menu, and the two are allowed to disagree
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->setPauseMenuActive(true);
+        }
+    }
+
+    void onExit() {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->setPauseMenuActive(false);
+        }
+        PauseLayer::onExit();
+    }
+
     void customSetup() {
         PauseLayer::customSetup();
         if (!isMobileHost()) {
@@ -10794,6 +11422,9 @@ class $modify(BufPauseLayer, PauseLayer) {
             fallback = CCPoint(localPosition.x - width * 0.5f - gap - size * 0.5f, localPosition.y);
         }
 
+        // always build the button (setVisible follows the switch at the end) so the
+        // setting can show and hide it live; gating creation here left the switch
+        // inert until the pause menu happened to be recreated
         auto* button = AfterflowPauseButton::create(size);
         if (!button) {
             return;
@@ -10801,6 +11432,7 @@ class $modify(BufPauseLayer, PauseLayer) {
         button->setID("afterflow-pause-button"_spr);
         this->addChild(button, 100);
         button->settleAt(fallback);
+        button->setVisible(showPauseFloatingButton());
     }
 };
 
@@ -10830,7 +11462,9 @@ class $modify(BufMenuLayer, MenuLayer) {
 class $modify(BufEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* gameLevel, bool withoutUI) {
         bool isSuccess = LevelEditorLayer::init(gameLevel, withoutUI);
-        g_inEditor = true;
+        // a failed init never opened an editor; claiming one here would keep every
+        // keybind and the prediction itself disabled in the menus afterwards
+        g_inEditor = isSuccess;
         dropGhosts();
         detachAfterflowOverlay();
         return isSuccess;
@@ -10945,6 +11579,26 @@ class $modify(BufPlayerObject, PlayerObject) {
         }
         PlayerObject::incrementJumps();
     }
+
+    // practice checkpoints: ghost updates run the real PlayLayer's checkpoint logic
+    // for hundreds of ticks per search. Placement and pending-checkpoint removal act
+    // on the real level (and the pending pointer is copied from the real player), so
+    // the ghost must never do either; the scalars are copied in copyState instead.
+    void tryPlaceCheckpoint() {
+        if (state.isSimulating && isGhost(this)) {
+            return;
+        }
+        PlayerObject::tryPlaceCheckpoint();
+    }
+
+    void removePendingCheckpoint() {
+        if (state.isSimulating && isGhost(this)) {
+            return;
+        }
+        PlayerObject::removePendingCheckpoint();
+    }
+    // removePlacedCheckpoint has an inline definition in the bindings and cannot be
+    // hooked; it only clears the ghost's own copied pending pointer, which is safe
 
     bool ghostEffect() {
         return state.isSimulating && isGhost(this);
@@ -11180,6 +11834,16 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                     }
                 }
                 relevantObjects.push_back(gameObject);
+                // Snapshot interactables that have no activation hook to snapshot them
+                // in (pads are plain GameObjects; collision triggers likewise), taken
+                // before the base call flips their activation. EffectGameObjects are
+                // excluded on purpose: snapshotObject() feeds the already-used gate in
+                // canBeActivatedByPlayer, and pre-inserting a gravity portal there
+                // would make it return false before the ghost ever touches it.
+                if (gameObject->m_objectType == GameObjectType::CollisionObject
+                    || ((typeBitMask & INTERACTABLE_OBJECT_TYPES) != 0 && !typeinfo_cast<EffectGameObject*>(gameObject))) {
+                    snapshotObject(gameObject);
+                }
                 continue;
             }
             if (!state.smartEnabled) {

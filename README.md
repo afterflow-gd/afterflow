@@ -18,7 +18,7 @@
 
 ---
 
-Built for **Geometry Dash 2.2** (GD 2.209, Geode 6.0.0) on Windows, macOS, Android and iOS. **F6** cycles stages anywhere. **F9** opens a custom in-game control panel with stage controls, a live log, copy log and a terminal shortcut. On mobile, a draggable **AF** button opens the same panel. Both desktop keys are Geode keybinds, so you can rebind them in mod settings or the keybinds popup.
+Built for **Geometry Dash 2.2** (GD 2.2091, Geode 6.0.0) on Windows, macOS, Android and iOS. **F6** cycles stages anywhere. **F9** opens a custom in-game control panel with stage controls, a live log, copy log and a terminal shortcut. On mobile, a draggable **AF** button opens the same panel. Both desktop keys are Geode keybinds, so you can rebind them in mod settings or the keybinds popup.
 
 ## What It Does
 
@@ -37,7 +37,7 @@ Afterflow uses Geode keybind settings. Open **mod settings → Afterflow** (or G
 
 The first launch shows a one-time note with the current bindings and a shortcut to mod settings. A saved flag records that it was seen so it does not come back.
 
-On mobile the panel key is replaced by the floating **AF** button. Drag it anywhere to move it; tap it to open the panel. The position is remembered between sessions.
+On mobile the panel is opened from the pause menu's **AF** button (on by default). A draggable floating **AF** button during play is available too, but off by default; both have their own switch in mod settings. Drag the floating button anywhere to move it; tap it to open the panel. The position is remembered between sessions.
 
 ## Control Panel
 
@@ -57,10 +57,12 @@ Open **mod settings → Afterflow → UI customization** to change the panel app
 
 | Setting | Default | Range |
 | ------- | ------- | ----- |
-| Primary Color | `#7C4DFF` | any color |
-| Secondary Color | `#FFFFFF` | any color |
-| Panel Scale | `1.0` | `0.7` - `1.3` |
-| Font Scale | `1.0` | `0.8` - `1.5` |
+| Primary Color | `#A855F7` | any color |
+| Secondary Color | `#D5B4FF` | any color |
+| Surface Color | `#17131F` | any color |
+| Text Color | `#EFE7F7` | any color |
+| Panel Scale | `0.7` | `0.4` - `1.2` |
+| Font Scale | `1.2` | `0.8` - `1.2` |
 
 The panel uses bundled Sora fonts. If the font files are missing it falls back to Geometry Dash's `bigFont.fnt`.
 

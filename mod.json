@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.29.5",
+  "version": "2.29.7",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -296,11 +296,21 @@
         "ios"
       ]
     },
-    "mobile-floating-button": {
+    "mobile-floating-button-in-game": {
       "type": "bool",
-      "name": "floating af button",
-      "description": "also show the draggable af button on screen. the pause menu button is always there",
+      "name": "floating af button in game",
+      "description": "show the draggable af button while playing. turn this off if it sits on the pause button or on your thumb.",
       "default": false,
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
+    "mobile-floating-button-pause-menu": {
+      "type": "bool",
+      "name": "floating af button in pause menu",
+      "description": "show the draggable af button in the pause menu",
+      "default": true,
       "platforms": [
         "android",
         "ios"

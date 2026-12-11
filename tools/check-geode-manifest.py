@@ -95,7 +95,8 @@ def check(path: Path) -> bool:
             print(f"{path}: BAD - {platform} needs \"{missing[0]}\" and the package has no such entry")
             ok = False
     if ok:
-        print(f"{path}: ok - every declared platform has its binary ({", ".join(wanted)})")
+        binaries = ", ".join(wanted)
+        print(f"{path}: ok - every declared platform has its binary ({binaries})")
     return ok
 
 
