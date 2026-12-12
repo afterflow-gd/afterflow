@@ -599,6 +599,7 @@ namespace {
     CCScene* g_currentScene = nullptr;
     bool g_currentSceneIsEditor = false;
 
+    bool inEditor();
     void cycleStage(int direction);
     void setStageIndex(int stageIndex);
     void toggleTerminal();
@@ -870,9 +871,36 @@ namespace {
         return Mod::get()->getSettingValue<bool>("ui-glow");
     }
 
-    // liquid glass surfaces; off means every surface draws with the classic flat look
+    // panel style: minimal (flat, quiet, the default), classic (the original flat
+    // look) or glass (frosted). ui-style wins when set; empty follows the legacy
+    // ui-glass switch, whose own default is now off so fresh installs land minimal.
+    enum class UiStyle { Classic, Glass, Minimal };
+
+    UiStyle uiStyle() {
+        std::string const value = Mod::get()->getSettingValue<std::string>("ui-style");
+        if (value == "glass") {
+            return UiStyle::Glass;
+        }
+        if (value == "classic") {
+            return UiStyle::Classic;
+        }
+        if (value == "minimal") {
+            return UiStyle::Minimal;
+        }
+        return Mod::get()->getSettingValue<bool>("ui-glass") ? UiStyle::Glass : UiStyle::Minimal;
+    }
+
+    char const* uiStyleName(UiStyle style) {
+        switch (style) {
+            case UiStyle::Glass: return "glass";
+            case UiStyle::Classic: return "classic";
+            case UiStyle::Minimal: return "minimal";
+        }
+        return "minimal";
+    }
+
     bool getUIGlass() {
-        return Mod::get()->getSettingValue<bool>("ui-glass");
+        return uiStyle() == UiStyle::Glass;
     }
 
     // every surface that asks for the translucent glass alphas asks this instead. the shaders are
@@ -941,6 +969,7 @@ namespace {
             { "off", "desactivado", "tắt", "выкл" },
             { "glass", "vidrio", "kính", "стекло" },
             { "classic", "clásico", "cổ điển", "классика" },
+            { "minimal", "minimal", "tối giản", "минимализм" },
             { "english", "inglés", "tiếng Anh", "английский" },
             { "spanish", "español", "tiếng Tây Ban Nha", "испанский" },
             { "vietnamese", "vietnamita", "tiếng Việt", "вьетнамский" },
@@ -2104,10 +2133,20 @@ finally {
     void sendButton(PlayLayer* gameLayer, bool isDown);
 
     void setupKeybinds() {
+        // $on_mod(Loaded) can run again when the mod is re-enabled, and the listen helpers leak
+        // their handles by design, so a second registration would stack: F9 would toggle twice
+        // (open+close in one press, panel looks dead) and F6 would skip a stage. register once.
+        static bool registered = false;
+        if (registered) {
+            return;
+        }
+        registered = true;
         // On a phone the keybind settings are never fed: a physical keyboard is rare on ios, and
         // the loader does not route key presses to them there, so the keys could be set and never
         // fire. The same presses are read straight from the input event on mobile, so a keyboard
-        // (or anything else that sends key presses) opens the panel there too.
+        // (or anything else that sends key presses) opens the panel there too. the loader matches
+        // modifier submasks on desktop (a plain bind fires with shift held), so match the same way
+        // here instead of exact-only.
         KeyboardInputEvent().listen([](KeyboardInputData& data) {
             if (!isMobileHost()) {
                 return ListenerResult::Propagate;
@@ -2119,24 +2158,35 @@ finally {
                 return ListenerResult::Propagate;
             }
             Keybind pressed(data.key, data.modifiers);
-            if (keybindOnSetting(KEYBIND_TERMINAL, pressed)) {
-                toggleAfterflowPanel();
-                return ListenerResult::Stop;
+            int const baseMask = pressed.modifiers.value;
+            for (int submask = baseMask; ; submask = (submask - 1) & baseMask) {
+                if (keybindOnSetting(KEYBIND_TERMINAL, Keybind(pressed.key, submask))) {
+                    toggleAfterflowPanel();
+                    return ListenerResult::Stop;
+                }
+                if (submask == 0) {
+                    break;
+                }
             }
             return ListenerResult::Propagate;
         }).leak();
 
+        // returning false when nothing was handled lets the press keep propagating (releases,
+        // auto-repeat, a press the editor gate turned away) instead of swallowing the key for
+        // the game and every later mod even though afterflow did nothing with it.
         listenForKeybindSettingPresses(KEYBIND_STAGE, [](Keybind const&, bool isDown, bool isRepeat, double) {
-            if (isDown && !isRepeat) {
+            if (isDown && !isRepeat && !inEditor() && !g_stageKeyCapture) {
                 cycleStage(1);
+                return true;
             }
-            return true;
+            return false;
         });
         listenForKeybindSettingPresses(KEYBIND_TERMINAL, [](Keybind const&, bool isDown, bool isRepeat, double) {
-            if (isDown && !isRepeat) {
+            if (isDown && !isRepeat && !inEditor()) {
                 toggleAfterflowPanel();
+                return true;
             }
-            return true;
+            return false;
         });
     }
 
@@ -2476,12 +2526,39 @@ finally {
     } pendingUpdateNotice;
 
     bool showUpdatePopup() {
+        static bool updateRetryQueued = false;
+        static int updateRetryAttempts = 0;
         if (pendingUpdateNotice.isShown || pendingUpdateNotice.urlText.empty()) {
             return false;
         }
         auto* menuScene = CCScene::get();
         if (!menuScene || !childByType<MenuLayer>(menuScene)) {
             return false;
+        }
+        if (!childByType<FLAlertLayer>(menuScene)) {
+            // no popup up: any retry queued on a scene that has since died is stale, and the
+            // per-popup budget resets with it (same self-heal as the keybind intro)
+            updateRetryAttempts = 0;
+            updateRetryQueued = false;
+        }
+        else if (updateRetryAttempts < 20) {
+            // another popup is up (the keybind intro on first launch). stacking a second
+            // FLAlertLayer over it reads as a broken screen, so wait for it to clear and
+            // retry instead; true tells the caller this popup is handled (deferred), which
+            // keeps the intro from firing now and lets it re-check once this one is shown.
+            if (!updateRetryQueued) {
+                updateRetryQueued = true;
+                ++updateRetryAttempts;
+                menuScene->runAction(CCSequence::create(
+                    CCDelayTime::create(0.75f),
+                    CallFuncExt::create([] {
+                        updateRetryQueued = false;
+                        showUpdatePopup();
+                    }),
+                    nullptr
+                ));
+            }
+            return true;
         }
         pendingUpdateNotice.isShown = true;
         auto latestVersion = pendingUpdateNotice.latestVersion;
@@ -4125,6 +4202,16 @@ finally {
             keepBackdrop(nullptr);
         }
 
+        // a backdrop request remembers the node to hide while grabbing; if that node's scene
+        // died first, the next capture would hide (and restore visibility on) whatever now
+        // sits at that address. the overlay drops its own claim on exit.
+        void clearBackdropHidden(CCNode* node) {
+            if (g_backdropHidden == node) {
+                g_backdropHidden = nullptr;
+                g_wantsBackdrop = false;
+            }
+        }
+
         void captureBackdropWhenReady(CCNode* hidden) {
             if (!getUIGlass()) {
                 return;
@@ -4233,13 +4320,40 @@ finally {
                     // raw game behind it, which reads as a broken, transparent panel.
                     ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                     for (auto const& shape : shapes) {
-                        CCPoint corners[4] = {
-                            shape.rect.origin,
-                            CCPoint(shape.rect.getMaxX(), shape.rect.getMinY()),
-                            CCPoint(shape.rect.getMaxX(), shape.rect.getMaxY()),
-                            CCPoint(shape.rect.getMinX(), shape.rect.getMaxY()),
+                        // rounded like the real surfaces: the plain quad drew square corners
+                        // over the rounded labels and controls, which is exactly the state
+                        // the panel is in for the first open of a launch (programs built,
+                        // backdrop still pending), so the broken look showed at startup.
+                        float const radius = std::clamp(shape.radius, 0.f, std::min(shape.rect.size.width, shape.rect.size.height) * 0.5f);
+                        if (radius <= 0.01f) {
+                            CCPoint corners[4] = {
+                                shape.rect.origin,
+                                CCPoint(shape.rect.getMaxX(), shape.rect.getMinY()),
+                                CCPoint(shape.rect.getMaxX(), shape.rect.getMaxY()),
+                                CCPoint(shape.rect.getMinX(), shape.rect.getMaxY()),
+                            };
+                            ccDrawSolidPoly(corners, 4, shape.tint);
+                            continue;
+                        }
+                        constexpr int SEGMENTS = 8;
+                        constexpr float PI = 3.14159265358979323846f;
+                        CCPoint points[4 * (SEGMENTS + 1)];
+                        int count = 0;
+                        float const left = shape.rect.getMinX();
+                        float const right = shape.rect.getMaxX();
+                        float const bottom = shape.rect.getMinY();
+                        float const top = shape.rect.getMaxY();
+                        auto addArc = [&](float centerX, float centerY, float startAngle, float endAngle) {
+                            for (int index = 0; index <= SEGMENTS; ++index) {
+                                float angle = startAngle + (endAngle - startAngle) * static_cast<float>(index) / static_cast<float>(SEGMENTS);
+                                points[count++] = CCPoint(centerX + std::cos(angle) * radius, centerY + std::sin(angle) * radius);
+                            }
                         };
-                        ccDrawSolidPoly(corners, 4, shape.tint);
+                        addArc(right - radius, bottom + radius, -PI * 0.5f, 0.f);
+                        addArc(right - radius, top - radius, 0.f, PI * 0.5f);
+                        addArc(left + radius, top - radius, PI * 0.5f, PI);
+                        addArc(left + radius, bottom + radius, PI, PI * 1.5f);
+                        ccDrawSolidPoly(points, count, shape.tint);
                     }
                     return;
                 }
@@ -4705,11 +4819,25 @@ finally {
         return false;
     }
 
+    // the loader fires a bound keybind whenever the press carries a superset of its
+    // modifiers (modifier fallthrough), so a plain F9 bind also fires on Shift+F9. the
+    // capture-mode conflict check must use the same rule, or it accepts Shift+F9 for a
+    // stage while F9 already toggles the panel and both fire on one press
+    bool keybindSettingFiresOn(std::string_view settingName, Keybind const& pressed) {
+        auto keybinds = Mod::get()->getSettingValue<std::vector<Keybind>>(settingName);
+        for (auto const& bound : keybinds) {
+            if (bound.key == pressed.key && (bound.modifiers.value & ~pressed.modifiers.value) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::string keybindOwnerName(Keybind const& candidate, std::string const& ignoredSetting) {
-        if (ignoredSetting != KEYBIND_STAGE && keybindOnSetting(KEYBIND_STAGE, candidate)) {
+        if (ignoredSetting != KEYBIND_STAGE && keybindSettingFiresOn(KEYBIND_STAGE, candidate)) {
             return "cycle stages";
         }
-        if (ignoredSetting != KEYBIND_TERMINAL && keybindOnSetting(KEYBIND_TERMINAL, candidate)) {
+        if (ignoredSetting != KEYBIND_TERMINAL && keybindSettingFiresOn(KEYBIND_TERMINAL, candidate)) {
             return "control panel";
         }
         for (int stageIndex = 0; stageIndex < STAGE_TABLE_SIZE + CUSTOM_STAGE_LIMIT; ++stageIndex) {
@@ -4717,7 +4845,7 @@ finally {
             if (settingName.empty() || settingName == ignoredSetting) {
                 continue;
             }
-            if (keybindOnSetting(settingName, candidate)) {
+            if (keybindSettingFiresOn(settingName, candidate)) {
                 auto ownerTitle = stageTitleAt(stageIndex);
                 return trFormat(tr("stage: {0}"), ownerTitle);
             }
@@ -4744,7 +4872,13 @@ finally {
         auto* background = makeDrawNode();
         float radius = std::min(rect.size.height * 0.25f, 7.f);
         if (isFilled) {
-            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 238), panelTint(44), 1.f);
+            if (uiStyle() == UiStyle::Minimal) {
+                // solid flat accent, no border: the quietest filled button there is
+                drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 255), transparent, 0.f);
+            }
+            else {
+                drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 238), panelTint(44), 1.f);
+            }
         }
         else if (isTinted) {
             drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 18), color4(accentColor(), 112), 1.f);
@@ -5326,6 +5460,7 @@ finally {
         void beginTutorialMotion(TutorialStep const& step);
         void tutorialFrame(float dt);
         void clearTutorialLayer();
+        float tabPillWidthFor(int slot) const;
         void drawTabIndicator();
         int tabSlotOfId(int id) const;
         int tabSlotAtX(float x) const;
@@ -5424,6 +5559,8 @@ finally {
         bool m_tutClosing = false;
         float m_tabIndX = -1.f;
         float m_tabIndTarget = 0.f;
+        float m_tabIndWidth = 0.f;
+        float m_tabIndWidthTarget = 0.f;
         int m_lastAppliedTab = -1;
         float m_barShown[2] = { -1.f, -1.f };
         float m_barTarget[2] = { 0.f, 0.f };
@@ -5554,6 +5691,16 @@ finally {
 
         addEventListener(KeyboardInputEvent(), [this](KeyboardInputData& data) {
             if (!g_stageKeyCapture) {
+                // Escape closes the panel. without this there was no keyboard way out, and
+                // in a level the game's own Escape handling could resume play underneath the
+                // still-open panel (the pause layer this mod pauses with is removed), so the
+                // player died while the deck looked like the game was paused. closing here
+                // runs the normal deferred-resume path; stopping the event keeps GD from
+                // also acting on the same Escape.
+                if (m_isOpen && data.action == KeyboardInputData::Action::Press && data.key == KEY_Escape) {
+                    closePanel();
+                    return true;
+                }
                 return false;
             }
             if (data.action != KeyboardInputData::Action::Press) {
@@ -5708,7 +5855,7 @@ finally {
 
         m_glow = makeDrawNode();
         m_deck->addChild(m_glow, 0);
-        if (getUIGlow()) {
+        if (getUIGlow() && uiStyle() != UiStyle::Minimal) {
             for (int ring = 5; ring >= 1; --ring) {
                 float spread = 3.5f * static_cast<float>(ring);
                 drawCurvedRect(
@@ -5725,13 +5872,23 @@ finally {
         m_shell = makeDrawNode();
         m_deck->addChild(m_shell, 1);
         // the shadow stays under the frosted backdrop so it never tints the glass itself
-        drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
+        drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, uiStyle() == UiStyle::Minimal ? 30 : 72), none, 0.f);
         // the translucent glass alphas need a backdrop behind them, or the sharp scene shows
         // straight through the panel. so the shell is frosted as soon as the shaders exist and
         // the backdrop is there or on its way; it only stays with the classic alphas when the
         // backdrop really cannot be had (see glass::surfaceNeedsRebuild for the rebuild)
         bool const frostedShell = getUIGlass() && glass::programsReady();
-        if (frostedShell) {
+        if (uiStyle() == UiStyle::Minimal) {
+            // flat matte surfaces and hairline borders: no gradient, no glow, no rim light
+            ccColor3B cardTint = color3(
+                static_cast<int>(surface.r + (255 - surface.r) * 0.07f),
+                static_cast<int>(surface.g + (255 - surface.g) * 0.07f),
+                static_cast<int>(surface.b + (255 - surface.b) * 0.07f)
+            );
+            drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 255), panelTint(16), 1.f);
+            drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(cardTint, 255), panelTint(22), 1.f);
+        }
+        else if (frostedShell) {
             // primary glass: the panel itself, tinted dark enough for text; secondary glass: the lighter content card
             // frosted, but solid enough that whatever is behind cannot wash out the text
             drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 198), color4(255, 255, 255, 80), 1.f);
@@ -5867,19 +6024,33 @@ finally {
 
         m_stageTrack = makeDrawNode();
         m_deck->addChild(m_stageTrack, 1);
-        for (int index = 0; index < stageTotalCount() && index < STAGE_MAX_STAGES; ++index) {
-            auto cell = stageCellRect(index);
-            auto* nameLabel = makeLabel(tr(stageLabelAt(index)), false, 0.58f, softTextColor());
-            if (!nameLabel) {
-                continue;
+        {
+            // one shared scale for the whole row: fitting each label on its own left "steady"
+            // shrunk to ~60% next to an unshrunk "raw" in the same row. measure every label
+            // at its natural scale, take the tightest fit, and apply that one ratio to all.
+            struct StageLabelFit { CCLabelBMFont* label; float baseScale; float natural; float room; };
+            StageLabelFit fits[STAGE_MAX_STAGES];
+            int fitCount = 0;
+            float commonRatio = 1.f;
+            for (int index = 0; index < stageTotalCount() && index < STAGE_MAX_STAGES; ++index) {
+                auto cell = stageCellRect(index);
+                auto* nameLabel = makeLabel(tr(stageLabelAt(index)), false, 0.58f, softTextColor());
+                if (!nameLabel) {
+                    continue;
+                }
+                float natural = nameLabel->getContentSize().width * nameLabel->getScale();
+                float room = cell.size.width - 8.f;
+                if (natural > room && natural > 0.f) {
+                    commonRatio = std::min(commonRatio, room / natural);
+                }
+                fits[fitCount++] = { nameLabel, nameLabel->getScale(), natural, room };
+                nameLabel->setPosition(CCPoint(cell.getMidX(), STAGE_LABEL_Y));
+                m_deck->addChild(nameLabel, 3);
+                m_stageNameLabels[index] = nameLabel;
             }
-            float natural = nameLabel->getContentSize().width * nameLabel->getScale();
-            if (natural > cell.size.width - 8.f && natural > 0.f) {
-                nameLabel->setScale(nameLabel->getScale() * (cell.size.width - 8.f) / natural);
+            for (int index = 0; index < fitCount; ++index) {
+                fits[index].label->setScale(fits[index].baseScale * commonRatio);
             }
-            nameLabel->setPosition(CCPoint(cell.getMidX(), STAGE_LABEL_Y));
-            m_deck->addChild(nameLabel, 3);
-            m_stageNameLabels[index] = nameLabel;
         }
 
         if (auto* allLabel = makeLabel(tr("all modes"), false, 0.66f, softTextColor())) {
@@ -6649,16 +6820,20 @@ finally {
         if (m_activeTab < 0) { m_activeTab = 0; }
         if (m_activeTab >= TAB_COUNT) { m_activeTab = TAB_COUNT - 1; }
 
+        // labels first: the pill is sized from the fitted active label (see tabPillWidthFor),
+        // and the fixed 104pt pill let longer tab names overflow it by up to half again
+        layoutTabLabels();
+
         if (m_tabBar) {
             auto slot = tabSlotRect(tabSlotOfId(m_activeTab));
-            m_tabIndTarget = slot.getMidX() - TAB_IND_WIDTH * 0.5f;
+            m_tabIndWidthTarget = tabPillWidthFor(tabSlotOfId(m_activeTab));
+            m_tabIndTarget = slot.getMidX() - m_tabIndWidthTarget * 0.5f;
             if (m_tabIndX < 0.f || !m_isOpen) {
                 m_tabIndX = m_tabIndTarget;
+                m_tabIndWidth = m_tabIndWidthTarget;
             }
             drawTabIndicator();
         }
-
-        layoutTabLabels();
         if (auto* active = m_tabLabels[tabSlotOfId(m_activeTab)]) {
             if (m_lastAppliedTab >= 0 && m_lastAppliedTab != m_activeTab && m_isOpen) {
                 active->setOpacity(110);
@@ -7176,7 +7351,7 @@ finally {
         }
 
         bool const glowOn = getUIGlow();
-        bool const glassOn = getUIGlass();
+        UiStyle const panelStyle = uiStyle();
         if (m_settingsValueLabels[0]) {
             m_settingsValueLabels[0]->setString(uiText(tr(glowOn ? "on" : "off")).c_str());
             m_settingsValueLabels[0]->setColor(glowOn ? accentColor() : faintTextColor());
@@ -7191,8 +7366,8 @@ finally {
             m_settingsValueLabels[2]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[3]) {
-            m_settingsValueLabels[3]->setString(uiText(tr(glassOn ? "glass" : "classic")).c_str());
-            m_settingsValueLabels[3]->setColor(glassOn ? accentColor() : faintTextColor());
+            m_settingsValueLabels[3]->setString(uiText(tr(uiStyleName(panelStyle))).c_str());
+            m_settingsValueLabels[3]->setColor(panelStyle == UiStyle::Classic ? faintTextColor() : accentColor());
         }
         if (m_settingsValueLabels[4]) {
             m_settingsValueLabels[4]->setString(uiText(tr(uiLanguageName(uiLanguage()))).c_str());
@@ -7421,7 +7596,7 @@ finally {
             auto* children = scene->getChildren();
             for (unsigned int index = 0; children && index < children->count(); ++index) {
                 auto* node = typeinfo_cast<CCNode*>(children->objectAtIndex(index));
-                if (node && node != this && node->isVisible() && typeinfo_cast<FLAlertLayer*>(node)) {
+                if (node && node != this && node->isVisible() && (typeinfo_cast<FLAlertLayer*>(node) || typeinfo_cast<geode::Popup*>(node))) {
                     popupOpen = true;
                     break;
                 }
@@ -7460,6 +7635,7 @@ finally {
         if (!isMobileHost()) {
             setMouseEnabled(false);
         }
+        glass::clearBackdropHidden(this);
         g_stageKeyCapture = false;
         m_isOpen = false;
         m_didPauseForPanel = false;
@@ -7802,15 +7978,17 @@ finally {
 
         if (m_tabDragSlot >= 0) {
             bool const dragged = m_tabDragActive;
+            float const dragWidth = tabPillWidthFor(m_tabDragSlot);
             float const pillLeft = std::clamp(
-                m_tabDragX - TAB_IND_WIDTH * 0.5f,
+                m_tabDragX - dragWidth * 0.5f,
                 CONTENT_X + 14.f,
-                CONTENT_X + CONTENT_WIDTH - 14.f - TAB_IND_WIDTH
+                CONTENT_X + CONTENT_WIDTH - 14.f - dragWidth
             );
             m_tabDragSlot = -1;
             m_tabDragActive = false;
             if (dragged) {
                 m_tabIndX = pillLeft;
+                m_tabIndWidth = dragWidth;
                 m_pressedTarget = HitTarget::None;
                 restorePressed();
                 applyTab();
@@ -7895,7 +8073,11 @@ finally {
             CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
             int stageSlot = -1;
             HitTarget released = hitTest(deckPoint, &stageSlot);
-            bool isSameTarget = released == target && (target != HitTarget::StageSlot || stageSlot == m_pressedStageSlot);
+            // every slotted kind (tabs, steppers, swatches, settings cells, mode ticks)
+            // records its slot in the same field; requiring slot equality for all of them
+            // stops press-on-one-cell / release-on-the-neighbour from firing the pressed
+            // cell under the wrong finger position. unslotted kinds carry -1 on both sides.
+            bool isSameTarget = released == target && stageSlot == m_pressedStageSlot;
             restorePressed();
             if (isSameTarget) {
                 performTarget(target);
@@ -8391,13 +8573,29 @@ finally {
         }
     }
 
+    float AfterflowOverlay::tabPillWidthFor(int slot) const {
+        if (slot < 0 || slot >= TAB_COUNT || !m_tabLabels[slot]) {
+            return TAB_IND_WIDTH;
+        }
+        auto* label = m_tabLabels[slot];
+        float fitted = label->getContentSize().width * label->getScale();
+        return std::clamp(fitted + 36.f, 76.f, TAB_SLOT_WIDTH - 6.f);
+    }
+
     void AfterflowOverlay::drawTabIndicator() {
         if (!m_tabBar) {
             return;
         }
         glass::clear(m_tabBar);
-        float baseWidth = TAB_IND_WIDTH;
+        float baseWidth = m_tabDragActive && m_tabDragSlot >= 0
+            ? tabPillWidthFor(m_tabDragSlot)
+            : (m_tabIndWidth > 0.f ? m_tabIndWidth : TAB_IND_WIDTH);
         auto drawPill = [this](float left, float width) {
+            if (uiStyle() == UiStyle::Minimal) {
+                // solid accent pill, full round ends, nothing else
+                drawCurvedRect(m_tabBar, CCRect(left, TAB_LABEL_Y - 16.f, width, 32.f), 16.f, color4(accentColor(), 255), color4(0, 0, 0, 0), 0.f);
+                return;
+            }
             // frosted glass chip behind the active tab: soft accent fill plus a lit rim
             drawCurvedRect(
                 m_tabBar,
@@ -8471,7 +8669,9 @@ finally {
             // the game does not change behind the panel in a level, so the frosted backdrop only refreshes in menus
             if (auto* manager = GameManager::get(); manager && !manager->m_playLayer) {
                 glass::g_liveTimer += dt;
-                float const backdropInterval = isMobileHost() ? (1.f / 8.f) : (1.f / 15.f);
+                // 1/8s on desktop too (was 1/15): each recapture re-renders the whole scene
+                // plus two blur passes, and at 15Hz that churned against animated menus
+                float const backdropInterval = 1.f / 8.f;
                 if (glass::g_liveTimer >= backdropInterval) {
                     glass::g_liveTimer = 0.f;
                     glass::captureBackdrop(this);
@@ -8479,10 +8679,15 @@ finally {
             }
         }
 
-        if (m_tabIndX >= 0.f && std::abs(m_tabIndTarget - m_tabIndX) > 0.05f) {
-            m_tabIndX += (m_tabIndTarget - m_tabIndX) * (1.f - std::exp(-16.f * dt));
+        if (m_tabIndX >= 0.f && (std::abs(m_tabIndTarget - m_tabIndX) > 0.05f || std::abs(m_tabIndWidthTarget - m_tabIndWidth) > 0.05f)) {
+            float blend = 1.f - std::exp(-16.f * dt);
+            m_tabIndX += (m_tabIndTarget - m_tabIndX) * blend;
+            m_tabIndWidth += (m_tabIndWidthTarget - m_tabIndWidth) * blend;
             if (std::abs(m_tabIndTarget - m_tabIndX) < 0.3f) {
                 m_tabIndX = m_tabIndTarget;
+            }
+            if (std::abs(m_tabIndWidthTarget - m_tabIndWidth) < 0.3f) {
+                m_tabIndWidth = m_tabIndWidthTarget;
             }
             drawTabIndicator();
         }
@@ -8834,9 +9039,13 @@ finally {
                 Mod::get()->setSettingValue<bool>("ui-glow", !getUIGlow());
             }
             else if (cell == 3) {
-                bool const glassOn = !getUIGlass();
-                Mod::get()->setSettingValue<bool>("ui-glass", glassOn);
-                // the glass listener rebuilds and captures the backdrop when ready
+                // cycle classic -> glass -> minimal; the listeners queue the rebuild
+                // (and the glass one captures the backdrop when glass turns on)
+                UiStyle const current = uiStyle();
+                UiStyle const next = current == UiStyle::Classic ? UiStyle::Glass
+                    : current == UiStyle::Glass ? UiStyle::Minimal : UiStyle::Classic;
+                Mod::get()->setSettingValue<std::string>("ui-style", uiStyleName(next));
+                Mod::get()->setSettingValue<bool>("ui-glass", next == UiStyle::Glass);
             }
             else if (cell == 4) {
                 int const next = (uiLanguage() + 1) % LANG_COUNT;
@@ -9341,8 +9550,14 @@ finally {
             // replaced in the meantime can already be destroyed and its child array would
             // be gone by then. While a transition runs the new scene is not the running
             // one yet, so the build simply waits for the transition to finish.
-            if (runningScene != scene) {
-                if (attempts < 120) {
+            // 600 attempts, not 120: queue retries run once per main-thread tick, so on a
+            // 240Hz display 120 attempts expire in half a second — about one GD transition —
+            // and the overlay build was silently abandoned for that scene. also keep waiting
+            // while the running scene is a transition scene even when it IS the target scene
+            // (the scheduleAfterflowOverlay backstop passes the transition wrapper itself):
+            // buildAfterflowOverlay refuses transition scenes with no retry of its own.
+            if (runningScene != scene || typeinfo_cast<CCTransitionScene*>(runningScene)) {
+                if (attempts < 600) {
                     queueOverlayBuild(scene, attempts + 1);
                 }
                 return;
@@ -9385,7 +9600,43 @@ finally {
             return;
         }
         auto* scene = CCScene::get();
-        if (!scene || typeinfo_cast<CCTransitionScene*>(scene)) {
+        if (!scene) {
+            return;
+        }
+        if (typeinfo_cast<CCTransitionScene*>(scene)) {
+            // scene changes (including the launch into the menu) run through a transition
+            // scene for a moment, and dropping the press there made the panel key feel dead
+            // exactly when it is first tried at startup. queue the toggle instead and play
+            // it once a real scene runs; two presses cancel, like two toggles would.
+            static bool retryQueued = false;
+            static bool queuedToggle = false;
+            static std::function<void(int)> retryToggle;
+            queuedToggle = !queuedToggle;
+            if (!retryQueued) {
+                retryQueued = true;
+                retryToggle = [](int attempts) {
+                    auto* current = CCScene::get();
+                    if (current && !typeinfo_cast<CCTransitionScene*>(current)) {
+                        retryQueued = false;
+                        if (queuedToggle && !inEditor()) {
+                            queuedToggle = false;
+                            toggleAfterflowPanel();
+                        }
+                        else {
+                            queuedToggle = false;
+                        }
+                        return;
+                    }
+                    if (attempts < 600) {
+                        Loader::get()->queueInMainThread([attempts] { retryToggle(attempts + 1); });
+                    }
+                    else {
+                        retryQueued = false;
+                        queuedToggle = false;
+                    }
+                };
+                Loader::get()->queueInMainThread([] { retryToggle(0); });
+            }
             return;
         }
         auto* overlay = activeAfterflowOverlay();
@@ -10816,25 +11067,30 @@ finally {
         if (isMobileHost()) {
             return;
         }
-        static auto stageKeyInputListener = KeyboardInputEvent().listen([](KeyboardInputData& data) {
-            if (data.action != KeyboardInputData::Action::Press) {
-                return false;
+        // registered through the loader's keybind setting events, like the F6/F9 binds, instead
+        // of matching raw keyboard events by hand. the hand-matched version exact-matched
+        // modifiers (the loader falls through modifier submasks, so the same bind behaved
+        // differently per key), could never fire for mouse-button binds, and bypassed the
+        // loader's text-input gate: typing a bound letter in any text field (search, the
+        // panel's own tick inputs) jumped stages mid-type.
+        static bool registered = false;
+        if (registered) {
+            return;
+        }
+        registered = true;
+        for (int stageIndex = 0; stageIndex < STAGE_TABLE_SIZE + CUSTOM_STAGE_LIMIT; ++stageIndex) {
+            auto settingName = stageKeySetting(stageIndex);
+            if (settingName.empty()) {
+                continue;
             }
-            if (g_stageKeyCapture) {
-                return false;
-            }
-            Keybind pressed(data.key, data.modifiers);
-            for (int stageIndex = 0; stageIndex < STAGE_TABLE_SIZE + CUSTOM_STAGE_LIMIT; ++stageIndex) {
-                auto settingName = stageKeySetting(stageIndex);
-                if (settingName.empty() || !keybindOnSetting(settingName, pressed)) {
-                    continue;
+            listenForKeybindSettingPresses(settingName, [stageIndex](Keybind const&, bool isDown, bool isRepeat, double) {
+                if (!isDown || isRepeat || inEditor() || g_stageKeyCapture) {
+                    return false;
                 }
                 jumpToStage(stageIndex);
                 return true;
-            }
-            return false;
-        });
-        (void)stageKeyInputListener;
+            });
+        }
     }
 
     void startCycleWatcher() {
@@ -10942,10 +11198,16 @@ $on_mod(Loaded) {
         // the overlay of the previous scene goes away with that scene
         g_afterflowOverlay = nullptr;
         g_afterflowOverlayScene = nullptr;
+        // the update overlay and its labels belong to the previous scene too; a download
+        // finishing into the new scene must not text-update nodes from the dead one
+        hideUpdateOverlay();
         attachAfterflowOverlay(scene);
     });
     (void)sceneListener;
-    listenForSettingChanges<bool>("terminal-enabled", [](bool enabled) {
+    // static like the rest below: $on_mod(Loaded) re-running on a mod re-enable must not stack
+    // a second copy of this listener (the setup helpers leak their handles, so a duplicate
+    // would live for the whole process and fire writeTerminalFlags twice per change)
+    static auto terminalEnabledListener = listenForSettingChanges<bool>("terminal-enabled", [](bool enabled) {
         writeTerminalFlags();
         if (!enabled) {
             closeTerminal();
@@ -10955,6 +11217,7 @@ $on_mod(Loaded) {
             overlay->queueRebuildDeck();
         }
     });
+    (void)terminalEnabledListener;
     // both floating-button switches apply where they are read: the in-game float via
     // the overlay launcher, the pause-menu one via the pause layer's own button
     static auto gameButtonListener = listenForSettingChanges<bool>("mobile-floating-button-in-game", [](bool) {
@@ -11017,7 +11280,17 @@ $on_mod(Loaded) {
             overlay->queueRebuildDeck();
         }
     });
+    static auto styleListener = listenForSettingChanges<std::string>("ui-style", [](std::string const&) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
     static auto glassListener = listenForSettingChanges<bool>("ui-glass", [](bool glassOn) {
+        // keep the style string in step when the legacy switch moves on its own
+        UiStyle const implied = glassOn ? UiStyle::Glass : UiStyle::Minimal;
+        if (uiStyle() != implied) {
+            Mod::get()->setSettingValue<std::string>("ui-style", uiStyleName(implied));
+        }
         // the panel has to be hidden while the backdrop is grabbed, or the glass would mirror itself
         auto* overlay = activeAfterflowOverlay();
         if (overlay) {
@@ -11029,6 +11302,7 @@ $on_mod(Loaded) {
             glass::captureBackdropWhenReady(overlay);
         }
     });
+    (void)styleListener;
     (void)primaryColorListener;
     (void)gameButtonListener;
     (void)pauseButtonListener;
@@ -11278,7 +11552,7 @@ public:
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!touch || !m_face || !isVisible()) {
+        if (!touch || !m_face || !isVisible() || m_touch) {
             return false;
         }
         CCPoint local = convertTouchToNodeSpace(touch);
@@ -11288,6 +11562,7 @@ public:
         if (deltaX * deltaX + deltaY * deltaY > reach * reach) {
             return false;
         }
+        m_touch = touch;
         m_dragging = true;
         m_moved = false;
         m_dragStart = local;
@@ -11298,7 +11573,7 @@ public:
     }
 
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        if (!m_dragging || !m_face || !touch) {
+        if (!m_dragging || !m_face || !touch || touch != m_touch) {
             return;
         }
         CCPoint local = convertTouchToNodeSpace(touch);
@@ -11316,9 +11591,10 @@ public:
     }
 
     void ccTouchEnded(CCTouch* touch, CCEvent*) override {
-        if (!m_dragging) {
+        if (!m_dragging || !touch || touch != m_touch) {
             return;
         }
+        m_touch = nullptr;
         m_dragging = false;
         if (!isVisible()) {
             // hidden mid-press (setting toggled): never toggle the panel on lift
@@ -11339,7 +11615,11 @@ public:
         });
     }
 
-    void ccTouchCancelled(CCTouch*, CCEvent*) override {
+    void ccTouchCancelled(CCTouch* touch, CCEvent*) override {
+        if (touch && m_touch && touch != m_touch) {
+            return;
+        }
+        m_touch = nullptr;
         m_dragging = false;
         m_moved = false;
         if (m_face) {
@@ -11418,6 +11698,9 @@ private:
     }
 
     float m_size = 0.f;
+    // the touch that owns the current drag: without an identity a second finger landing
+    // inside the reach radius reset the drag start mid-gesture and the button jumped
+    CCTouch* m_touch = nullptr;
     CCPoint m_home;
     CCPoint m_dragStart;
     CCPoint m_dragOffset;

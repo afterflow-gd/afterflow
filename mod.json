@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.29.10",
+  "version": "2.29.12",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -76,6 +76,7 @@
       "default": [
         "F9"
       ],
+      "allow-in-text-inputs": true,
       "platforms": [
         "win",
         "mac"
@@ -260,8 +261,14 @@
     "ui-glass": {
       "type": "bool",
       "name": "glass look",
-      "description": "frosted glass surfaces instead of the flat classic panel (switch it live from the style cell in the settings tab)",
-      "default": true
+      "description": "frosted glass surfaces instead of the flat panel (switch it live from the style cell in the settings tab; the third style is minimal)",
+      "default": false
+    },
+    "ui-style": {
+      "type": "string",
+      "name": "panel style",
+      "description": "panel style: minimal (default), classic or glass. empty follows the glass look switch",
+      "default": ""
     },
     "ui-language": {
       "type": "string",
