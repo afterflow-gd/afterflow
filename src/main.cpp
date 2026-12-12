@@ -870,9 +870,36 @@ namespace {
         return Mod::get()->getSettingValue<bool>("ui-glow");
     }
 
-    // liquid glass surfaces; off means every surface draws with the classic flat look
+    // panel style: minimal (flat, quiet, the default), classic (the original flat
+    // look) or glass (frosted). ui-style wins when set; empty follows the legacy
+    // ui-glass switch, whose own default is now off so fresh installs land minimal.
+    enum class UiStyle { Classic, Glass, Minimal };
+
+    UiStyle uiStyle() {
+        std::string const value = Mod::get()->getSettingValue<std::string>("ui-style");
+        if (value == "glass") {
+            return UiStyle::Glass;
+        }
+        if (value == "classic") {
+            return UiStyle::Classic;
+        }
+        if (value == "minimal") {
+            return UiStyle::Minimal;
+        }
+        return Mod::get()->getSettingValue<bool>("ui-glass") ? UiStyle::Glass : UiStyle::Minimal;
+    }
+
+    char const* uiStyleName(UiStyle style) {
+        switch (style) {
+            case UiStyle::Glass: return "glass";
+            case UiStyle::Classic: return "classic";
+            case UiStyle::Minimal: return "minimal";
+        }
+        return "minimal";
+    }
+
     bool getUIGlass() {
-        return Mod::get()->getSettingValue<bool>("ui-glass");
+        return uiStyle() == UiStyle::Glass;
     }
 
     // every surface that asks for the translucent glass alphas asks this instead. the shaders are
@@ -941,6 +968,7 @@ namespace {
             { "off", "desactivado", "tắt", "выкл" },
             { "glass", "vidrio", "kính", "стекло" },
             { "classic", "clásico", "cổ điển", "классика" },
+            { "minimal", "minimal", "tối giản", "минимализм" },
             { "english", "inglés", "tiếng Anh", "английский" },
             { "spanish", "español", "tiếng Tây Ban Nha", "испанский" },
             { "vietnamese", "vietnamita", "tiếng Việt", "вьетнамский" },
@@ -4744,7 +4772,13 @@ finally {
         auto* background = makeDrawNode();
         float radius = std::min(rect.size.height * 0.25f, 7.f);
         if (isFilled) {
-            drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 238), panelTint(44), 1.f);
+            if (uiStyle() == UiStyle::Minimal) {
+                // solid flat accent, no border: the quietest filled button there is
+                drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 255), transparent, 0.f);
+            }
+            else {
+                drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 238), panelTint(44), 1.f);
+            }
         }
         else if (isTinted) {
             drawCurvedRect(background, CCRect(0.f, 0.f, rect.size.width, rect.size.height), radius, color4(accentColor(), 18), color4(accentColor(), 112), 1.f);
@@ -5708,7 +5742,7 @@ finally {
 
         m_glow = makeDrawNode();
         m_deck->addChild(m_glow, 0);
-        if (getUIGlow()) {
+        if (getUIGlow() && uiStyle() != UiStyle::Minimal) {
             for (int ring = 5; ring >= 1; --ring) {
                 float spread = 3.5f * static_cast<float>(ring);
                 drawCurvedRect(
@@ -5725,13 +5759,23 @@ finally {
         m_shell = makeDrawNode();
         m_deck->addChild(m_shell, 1);
         // the shadow stays under the frosted backdrop so it never tints the glass itself
-        drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, 72), none, 0.f);
+        drawCurvedRectFlat(m_shell, CCRect(-12.f, -22.f, DECK_WIDTH + 24.f, DECK_HEIGHT + 22.f), DECK_RADIUS + 6.f, color4(0, 0, 0, uiStyle() == UiStyle::Minimal ? 30 : 72), none, 0.f);
         // the translucent glass alphas need a backdrop behind them, or the sharp scene shows
         // straight through the panel. so the shell is frosted as soon as the shaders exist and
         // the backdrop is there or on its way; it only stays with the classic alphas when the
         // backdrop really cannot be had (see glass::surfaceNeedsRebuild for the rebuild)
         bool const frostedShell = getUIGlass() && glass::programsReady();
-        if (frostedShell) {
+        if (uiStyle() == UiStyle::Minimal) {
+            // flat matte surfaces and hairline borders: no gradient, no glow, no rim light
+            ccColor3B cardTint = color3(
+                static_cast<int>(surface.r + (255 - surface.r) * 0.07f),
+                static_cast<int>(surface.g + (255 - surface.g) * 0.07f),
+                static_cast<int>(surface.b + (255 - surface.b) * 0.07f)
+            );
+            drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 255), panelTint(16), 1.f);
+            drawCurvedRect(m_shell, CCRect(CONTENT_X, CARD_BOTTOM, CONTENT_WIDTH, CARD_HEIGHT), CARD_RADIUS, color4(cardTint, 255), panelTint(22), 1.f);
+        }
+        else if (frostedShell) {
             // primary glass: the panel itself, tinted dark enough for text; secondary glass: the lighter content card
             // frosted, but solid enough that whatever is behind cannot wash out the text
             drawCurvedRect(m_shell, CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, color4(shellTint, 198), color4(255, 255, 255, 80), 1.f);
@@ -7176,7 +7220,7 @@ finally {
         }
 
         bool const glowOn = getUIGlow();
-        bool const glassOn = getUIGlass();
+        UiStyle const panelStyle = uiStyle();
         if (m_settingsValueLabels[0]) {
             m_settingsValueLabels[0]->setString(uiText(tr(glowOn ? "on" : "off")).c_str());
             m_settingsValueLabels[0]->setColor(glowOn ? accentColor() : faintTextColor());
@@ -7191,8 +7235,8 @@ finally {
             m_settingsValueLabels[2]->setColor(onSurfaceStrong());
         }
         if (m_settingsValueLabels[3]) {
-            m_settingsValueLabels[3]->setString(uiText(tr(glassOn ? "glass" : "classic")).c_str());
-            m_settingsValueLabels[3]->setColor(glassOn ? accentColor() : faintTextColor());
+            m_settingsValueLabels[3]->setString(uiText(tr(uiStyleName(panelStyle))).c_str());
+            m_settingsValueLabels[3]->setColor(panelStyle == UiStyle::Classic ? faintTextColor() : accentColor());
         }
         if (m_settingsValueLabels[4]) {
             m_settingsValueLabels[4]->setString(uiText(tr(uiLanguageName(uiLanguage()))).c_str());
@@ -8398,6 +8442,11 @@ finally {
         glass::clear(m_tabBar);
         float baseWidth = TAB_IND_WIDTH;
         auto drawPill = [this](float left, float width) {
+            if (uiStyle() == UiStyle::Minimal) {
+                // solid accent pill, full round ends, nothing else
+                drawCurvedRect(m_tabBar, CCRect(left, TAB_LABEL_Y - 16.f, width, 32.f), 16.f, color4(accentColor(), 255), color4(0, 0, 0, 0), 0.f);
+                return;
+            }
             // frosted glass chip behind the active tab: soft accent fill plus a lit rim
             drawCurvedRect(
                 m_tabBar,
@@ -8834,9 +8883,13 @@ finally {
                 Mod::get()->setSettingValue<bool>("ui-glow", !getUIGlow());
             }
             else if (cell == 3) {
-                bool const glassOn = !getUIGlass();
-                Mod::get()->setSettingValue<bool>("ui-glass", glassOn);
-                // the glass listener rebuilds and captures the backdrop when ready
+                // cycle classic -> glass -> minimal; the listeners queue the rebuild
+                // (and the glass one captures the backdrop when glass turns on)
+                UiStyle const current = uiStyle();
+                UiStyle const next = current == UiStyle::Classic ? UiStyle::Glass
+                    : current == UiStyle::Glass ? UiStyle::Minimal : UiStyle::Classic;
+                Mod::get()->setSettingValue<std::string>("ui-style", uiStyleName(next));
+                Mod::get()->setSettingValue<bool>("ui-glass", next == UiStyle::Glass);
             }
             else if (cell == 4) {
                 int const next = (uiLanguage() + 1) % LANG_COUNT;
@@ -11017,7 +11070,17 @@ $on_mod(Loaded) {
             overlay->queueRebuildDeck();
         }
     });
+    static auto styleListener = listenForSettingChanges<std::string>("ui-style", [](std::string const&) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
     static auto glassListener = listenForSettingChanges<bool>("ui-glass", [](bool glassOn) {
+        // keep the style string in step when the legacy switch moves on its own
+        UiStyle const implied = glassOn ? UiStyle::Glass : UiStyle::Minimal;
+        if (uiStyle() != implied) {
+            Mod::get()->setSettingValue<std::string>("ui-style", uiStyleName(implied));
+        }
         // the panel has to be hidden while the backdrop is grabbed, or the glass would mirror itself
         auto* overlay = activeAfterflowOverlay();
         if (overlay) {
@@ -11029,6 +11092,7 @@ $on_mod(Loaded) {
             glass::captureBackdropWhenReady(overlay);
         }
     });
+    (void)styleListener;
     (void)primaryColorListener;
     (void)gameButtonListener;
     (void)pauseButtonListener;

@@ -35,7 +35,7 @@ Afterflow uses Geode keybind settings. Open **mod settings → Afterflow** (or G
 | Cycle Stage | F6 | anywhere |
 | Control Panel | F9 | everywhere |
 
-The first launch shows a one-time note with the current bindings and a shortcut to mod settings. A saved flag records that it was seen so it does not come back.
+The first launch shows a one-time note with the current bindings and a shortcut to mod settings. A saved flag records that it was seen so it doesn't come back.
 
 On mobile the panel is opened from the pause menu's **AF** button (on by default). A draggable floating **AF** button during play is available too, but off by default; both have their own switch in mod settings. Drag the floating button anywhere to move it; tap it to open the panel. The position is remembered between sessions.
 
@@ -85,17 +85,17 @@ At 60 fps one frame is 4 ticks so 4 ticks is `1.0f @ 60fps` and 16 ticks is `4.0
 
 ## Terminal
 
-The **TERMINAL** button in the control panel opens the Afterflow log window. The **enable terminal** setting shows or hides that button; it defaults to on. The terminal is not available on mobile.
+The **TERMINAL** button in the control panel opens the Afterflow log window. The **enable terminal** setting shows or hides that button; it defaults to on. The terminal isn't available on mobile.
 
-The game runs as a Windows process under Proton so it cannot start a Linux program directly. Afterflow writes a live log to `/dev/shm/afterflow-<user>/terminal.log` (where `<user>` is your Linux username) and drops a trigger file at `/dev/shm/afterflow-<user>/open-kitty`. `/dev/shm` is memory-backed, so the log and runtime files disappear on reboot; if `/dev/shm` is unavailable Afterflow falls back to `/tmp/afterflow-<user>`. A small systemd user service watches the trigger and toggles the real **kitty** window on the host while tailing that log.
+The game runs as a Windows process under Proton so it can't start a Linux program directly. Afterflow writes a live log to `/dev/shm/afterflow-<user>/terminal.log` (where `<user>` is your Linux username) and drops a trigger file at `/dev/shm/afterflow-<user>/open-kitty`. `/dev/shm` is memory-backed, so the log and runtime files disappear on reboot; if `/dev/shm` is unavailable Afterflow falls back to `/tmp/afterflow-<user>`. A small systemd user service watches the trigger and toggles the real **kitty** window on the host while tailing that log.
 
 On native Windows the terminal button launches **PowerShell** directly with a small WinForms log viewer (title `Afterflow`). The log is a transient `%TEMP%\afterflow-terminal-<pid>.log` opened with delete-on-close, so Windows removes it when the game exits. The viewer stays on top and tails the log. The systemd/kitty path is only used under Proton.
 
-If the viewer does not appear, Afterflow writes the PowerShell error to the terminal log and the Geode console. If the game is in exclusive fullscreen, switch to borderless or windowed so the viewer can be raised above it.
+If the viewer doesn't appear, Afterflow writes the PowerShell error to the terminal log and the Geode console. If the game is in exclusive fullscreen, switch to borderless or windowed so the viewer can be raised above it.
 
 On native macOS the terminal button opens **Terminal.app** with a Bash log viewer (title `Afterflow`) that tails `$TMPDIR/afterflow-<user>/terminal.log`. The runtime directory is per-user and temporary, and no service or extra dependency is needed.
 
-The terminal captures **F6** and **F9** so key escape sequences are not echoed. F6 forwards a stage cycle request to the game and F9 closes the terminal window. On Linux the kitty window maps F6 directly to a cycle helper, and on Windows the log viewer handles F6 itself. If you rebind the settings the in-game keys change but the terminal's capture keys stay F6/F9. The same capture works in the native Windows and macOS terminals.
+The terminal captures **F6** and **F9** so key escape sequences aren't echoed. F6 forwards a stage cycle request to the game and F9 closes the terminal window. On Linux the kitty window maps F6 directly to a cycle helper, and on Windows the log viewer handles F6 itself. If you rebind the settings the in-game keys change but the terminal's capture keys stay F6/F9. The same capture works in the native Windows and macOS terminals.
 
 The service is included as `afterflow-terminal-watch.sh` + `afterflow-terminal.service`:
 
@@ -107,7 +107,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now afterflow-terminal.service
 ```
 
-The service starts with your user session and reads the running compositor environment itself (Hyprland, Sway, Niri, KDE, GNOME, or X11), so you do not need to import Wayland variables manually. After updating, re-copy both the script and the unit, then run `systemctl --user daemon-reload`, `systemctl --user enable afterflow-terminal.service`, and `systemctl --user restart afterflow-terminal.service`. If the terminal button does nothing, check `/dev/shm/afterflow-<user>/watch.log`, `/dev/shm/afterflow-<user>/kitty.log`, and `journalctl --user -u afterflow-terminal.service`; `watch.log` records the detected Wayland and display values.
+The service starts with your user session and reads the running compositor environment itself (Hyprland, Sway, Niri, KDE, GNOME, or X11), so you don't need to import Wayland variables manually. After updating, re-copy both the script and the unit, then run `systemctl --user daemon-reload`, `systemctl --user enable afterflow-terminal.service`, and `systemctl --user restart afterflow-terminal.service`. If the terminal button does nothing, check `/dev/shm/afterflow-<user>/watch.log`, `/dev/shm/afterflow-<user>/kitty.log`, and `journalctl --user -u afterflow-terminal.service`; `watch.log` records the detected Wayland and display values.
 
 Requires `kitty` on Linux/Proton. Native Windows uses PowerShell and needs no service. On Hyprland the service also applies a floating centered window rule and raises the window above the game. On other compositors the log window still opens but placement is left to the window manager.
 
@@ -156,12 +156,12 @@ If you enjoy Afterflow and want to support its development, donations are apprec
 
 ## Credits
 
-- sevend (@pr7d)
-- dynamic mod
-- whitechocolate
-- click before frames
-- lucide.dev for icons
+- Sevend (@pr7d)
+- Dynamic mod
+- Whitechocolate
+- Click before frames
+- Lucide.dev for icons
 
 ## Warnings
 
-This is a cheat. It changes input timing so your runs are not legit. Don't use it on rated levels or leaderboard submissions or anything you want to claim as legit. Some levels and lists have input buffer or macro detectors so you can get flagged.
+This is a cheat. It changes input timing so your runs aren't legit. Don't use it on rated levels or leaderboard submissions or anything you want to claim as legit. Some levels and lists have input buffer or macro detectors so you can get flagged.
