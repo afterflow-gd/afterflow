@@ -331,6 +331,16 @@
       "type": "bool",
       "name": "floating af button in game",
       "description": "show the draggable af button while playing. turn this off if it sits on the pause button or on your thumb.",
+      "default": true,
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
+    "mobile-shadow-toggle": {
+      "type": "bool",
+      "name": "shadow toggle",
+      "description": "hide the afterflow floating buttons on mobile. the buttons stay in place, just invisible, and come back when this is off.",
       "default": false,
       "platforms": [
         "android",

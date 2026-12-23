@@ -14095,33 +14095,40 @@ class $modify(BufPauseLayer, PauseLayer) {
             return;
         }
 
+        // anchor next to the settings gear when it can be found; on layouts where it
+        // cannot (some mobile pause menus), fall back to a fixed corner spot so the
+        // button still exists instead of vanishing until the next pause recreation
+        float size = 54.f;
+        CCPoint fallback;
+        bool haveAnchor = false;
         auto* settingsButton = findPauseSettingsButton(this);
-        if (!settingsButton || !settingsButton->getParent()) {
-            log::warn("afterflow: could not find the settings button in the pause menu");
-            return;
+        if (settingsButton && settingsButton->getParent()) {
+            float scaleX = 1.f;
+            float scaleY = 1.f;
+            for (CCNode* node = settingsButton; node && node != this; node = node->getParent()) {
+                scaleX *= node->getScaleX();
+                scaleY *= node->getScaleY();
+            }
+            auto settingsContent = settingsButton->getContentSize();
+            float width = settingsContent.width * scaleX;
+            float height = settingsContent.height * scaleY;
+            if (width > 1.f && height > 1.f) {
+                size = std::min(width, height) * 0.9f;
+                CCPoint worldPosition = settingsButton->getParent()->convertToWorldSpace(settingsButton->getPosition());
+                CCPoint localPosition = this->convertToNodeSpace(worldPosition);
+                float const gap = 8.f;
+                fallback = CCPoint(localPosition.x, localPosition.y - height * 0.5f - gap - size * 0.5f);
+                if (fallback.y - size * 0.5f < 4.f) {
+                    fallback = CCPoint(localPosition.x - width * 0.5f - gap - size * 0.5f, localPosition.y);
+                }
+                haveAnchor = true;
+            }
         }
-
-        float scaleX = 1.f;
-        float scaleY = 1.f;
-        for (CCNode* node = settingsButton; node && node != this; node = node->getParent()) {
-            scaleX *= node->getScaleX();
-            scaleY *= node->getScaleY();
-        }
-        auto settingsContent = settingsButton->getContentSize();
-        float width = settingsContent.width * scaleX;
-        float height = settingsContent.height * scaleY;
-        if (width <= 1.f || height <= 1.f) {
-            return;
-        }
-
-        float size = std::min(width, height) * 0.9f;
-        CCPoint worldPosition = settingsButton->getParent()->convertToWorldSpace(settingsButton->getPosition());
-        CCPoint localPosition = this->convertToNodeSpace(worldPosition);
-
-        float const gap = 8.f;
-        CCPoint fallback(localPosition.x, localPosition.y - height * 0.5f - gap - size * 0.5f);
-        if (fallback.y - size * 0.5f < 4.f) {
-            fallback = CCPoint(localPosition.x - width * 0.5f - gap - size * 0.5f, localPosition.y);
+        if (!haveAnchor) {
+            log::warn("afterflow: settings button not found in pause menu, placing the afterflow button at the fallback corner");
+            auto safeArea = pauseSafeArea();
+            CCPoint world(safeArea.getMaxX() - 64.f, safeArea.getMaxY() - 84.f);
+            fallback = this->convertToNodeSpace(world);
         }
 
         // always build the button (setVisible follows the switch at the end) so the
