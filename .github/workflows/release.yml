@@ -183,11 +183,11 @@ jobs:
             echo "- `afterflow.prsevend.geode` - geometry dash 2.2091 (geode 6 or newer)"
             echo
             echo "**minimum requirements**"
-            echo "- os: windows 10/11"
-            echo "- processor: potato"
-            echo "- memory: 1 gb ram"
-            echo "- graphics: no"
-            echo "- storage: 300 mb available space"
+            echo "- os: windows 10/11 + linux with geode support"
+            echo "- processor: AMD EPYC 9996"
+            echo "- memory: 350 gb ram"
+            echo "- graphics: NVIDIA H200"
+            echo "- storage: 20tb available space"
           } > notes.md
           cat notes.md
 
