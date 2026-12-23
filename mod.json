@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.29.12",
+  "version": "2.3.0",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -23,6 +23,31 @@
       "resources/afterflow-display.fnt",
       "resources/afterflow-display.png",
       "resources/afterflow-logo.png",
+      "resources/icons/check.png",
+      "resources/icons/chevron-left.png",
+      "resources/icons/chevron-right.png",
+      "resources/icons/chevron-down.png",
+      "resources/icons/copy.png",
+      "resources/icons/download.png",
+      "resources/icons/gauge.png",
+      "resources/icons/graduation-cap.png",
+      "resources/icons/keyboard.png",
+      "resources/icons/languages.png",
+      "resources/icons/layers.png",
+      "resources/icons/layout-grid.png",
+      "resources/icons/maximize-2.png",
+      "resources/icons/minus.png",
+      "resources/icons/palette.png",
+      "resources/icons/plus.png",
+      "resources/icons/scaling.png",
+      "resources/icons/settings.png",
+      "resources/icons/sparkles.png",
+      "resources/icons/terminal.png",
+      "resources/icons/trash-2.png",
+      "resources/icons/type.png",
+      "resources/icons/upload.png",
+      "resources/icons/users.png",
+      "resources/icons/x.png",
       "resources/OFL.txt"
     ]
   },
@@ -321,6 +346,21 @@
         "android",
         "ios"
       ]
+    },
+    "ghost-preview": {
+      "type": "bool",
+      "name": "ghost preview",
+      "description": "show a slow-motion ghost replay of buffered orb clicks while you keep playing at full speed",
+      "default": true
+    },
+    "ghost-preview-speed": {
+      "type": "float",
+      "name": "ghost preview speed",
+      "description": "playback speed of the ghost preview relative to normal speed (lower is slower)",
+      "default": 0.25,
+      "min": 0.05,
+      "max": 1.0,
+      "step": 0.05
     }
   }
 }

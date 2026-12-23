@@ -1,6 +1,6 @@
-# v2.29.12
+# v2.3.0
 - **new panel style: minimal (the new default).** flat matte shell and card with hairline borders, no glow halo, no rim light, solid accent tab pill and solid filled buttons. the style cell in the settings tab now cycles classic → glass → minimal; a new `panel style` setting mirrors it, and the legacy glass switch still works (it now defaults off, so fresh installs land on minimal). existing explicit glass/classic choices are preserved.
-- Bumped version to `2.29.12`.
+- Bumped version to `2.3.0`.
 
 # v2.29.10
 - **the footer chips are gone.** the console/wave/path status chips under the card are removed (creation, drawing, hit targets and the tutorial line); the terminal shortcut stays on the right of the strip. The default primary color was already purple (`#A855F7`) in the manifest — the shipped about page table that still listed the old defaults is synced now.
