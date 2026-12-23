@@ -1,7 +1,9 @@
  <p align="center">
   <img src="./logo.png" alt="Afterflow logo" width="160">
 </p>
-<h1 align="center">Afterflow</h1>
+<h1 align="center">
+<a href="https://afterflow-gd.github.io/">afterflow</a>
+</h1>
 
 <p align="center">
   A predictive input cheat that fixes your early clicks and makes them accurate.
