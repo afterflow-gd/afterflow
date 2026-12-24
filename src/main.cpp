@@ -11930,6 +11930,40 @@ finally {
         resetPending();
     }
 
+    // PlayerObject::setPosition/setVisible overrides unconditionally dereference
+    // the icon/vehicle/bird/robot/spider sprites. A freshly created ghost can
+    // have null art fields (Android: sprite creation during PlayLayer::init,
+    // before the icon kit/textures are ready, leaves them null - the level-entry
+    // null deref inside setPosition). Never call the overrides until the art
+    // exists: force updatePlayerArt once, and fall back to the CCNode setters
+    // (physics reads the m_position member copyAttributes copies, not the
+    // override's sprite propagation) when it still does not.
+    bool ghostArtReady(PlayerObject* ghostPlayer) {
+        return ghostPlayer && ghostPlayer->m_mainLayer && ghostPlayer->m_iconSprite &&
+            ghostPlayer->m_vehicleSprite && ghostPlayer->m_birdVehicle &&
+            ghostPlayer->m_robotSprite && ghostPlayer->m_spiderSprite;
+    }
+
+    void ensureGhostArt(PlayerObject* ghostPlayer) {
+        if (ghostPlayer && !ghostArtReady(ghostPlayer)) {
+            ghostPlayer->updatePlayerArt();
+        }
+    }
+
+    void setGhostPosition(PlayerObject* ghostPlayer, CCPoint const& position) {
+        if (!ghostPlayer) {
+            return;
+        }
+        if (ghostArtReady(ghostPlayer)) {
+            ghostPlayer->setPosition(position);
+            return;
+        }
+        ghostPlayer->CCNode::setPosition(position);
+        if (ghostPlayer->m_mainLayer) {
+            ghostPlayer->m_mainLayer->setPosition(position);
+        }
+    }
+
     PlayerObject* makeGhost(PlayLayer* gameLayer) {
         if (!state.ghostRenderLayer) {
             state.ghostRenderLayer = CCLayer::create();
@@ -11945,8 +11979,11 @@ finally {
             return nullptr;
         }
         ghostPlayer->retain();
-        ghostPlayer->setPosition(CCPoint(0.f, 105.f));
-        ghostPlayer->setVisible(false);
+        // qualified CCNode setters only: the PlayerObject overrides dereference
+        // art sprites that may not exist yet right after create (Android
+        // level-entry crash). copyState positions the ghost for real.
+        ghostPlayer->CCNode::setPosition(CCPoint(0.f, 105.f));
+        ghostPlayer->CCNode::setVisible(false);
         ghostPlayer->m_playEffects = false;
         ghostPlayer->unscheduleUpdate();
         ghostPlayer->stopAllActions();
@@ -12079,7 +12116,8 @@ finally {
     }
 
     void copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
-        ghostPlayer->setVisible(false);
+        ensureGhostArt(ghostPlayer);
+        ghostPlayer->CCNode::setVisible(false);
         ghostPlayer->resetTouchedRings(true);
         // keep the ghost's own retain-owned members across the copy: in
         // 2.2091 copyAttributes copies no pointers at all, but the pending
@@ -12166,7 +12204,7 @@ finally {
 
             CCPoint position = realPlayer->getPosition();
             position.x += state.ghostHorizontalShift;
-            ghostPlayer->setPosition(position);
+            setGhostPosition(ghostPlayer, position);
             ghostPlayer->m_position = position;
         }
 
@@ -12923,7 +12961,7 @@ finally {
         copyState(*ghostSlot, realPlayer);
         (*ghostSlot)->unscheduleUpdate();
         (*ghostSlot)->stopAllActions();
-        (*ghostSlot)->setVisible(true);
+        (*ghostSlot)->CCNode::setVisible(true);
         (*ghostSlot)->setColor(tint);
         (*ghostSlot)->setOpacity(190);
         return *ghostSlot;
@@ -13029,10 +13067,10 @@ finally {
             // a copy, not a reference: the setters below can re-enter hooks
             // that replace the trail
             auto const frame = state.previewTrail[lastIndex];
-            state.previewGhost1->setPosition(frame.pos1);
+            setGhostPosition(state.previewGhost1, frame.pos1);
             state.previewGhost1->setRotation(frame.rot1);
             if (state.previewGhost2 && frame.hasSecond) {
-                state.previewGhost2->setPosition(frame.pos2);
+                setGhostPosition(state.previewGhost2, frame.pos2);
                 state.previewGhost2->setRotation(frame.rot2);
             }
             dropPreviewGhosts();
@@ -13044,12 +13082,12 @@ finally {
         // re-enter reset hooks and clear/reallocate the trail mid-frame
         auto const frameA = state.previewTrail[index];
         auto const frameB = state.previewTrail[index + 1];
-        state.previewGhost1->setPosition(CCPoint(
+        setGhostPosition(state.previewGhost1, CCPoint(
             frameA.pos1.x + (frameB.pos1.x - frameA.pos1.x) * frac,
             frameA.pos1.y + (frameB.pos1.y - frameA.pos1.y) * frac));
         state.previewGhost1->setRotation(frameA.rot1 + (frameB.rot1 - frameA.rot1) * frac);
         if (state.previewGhost2 && frameA.hasSecond) {
-            state.previewGhost2->setPosition(CCPoint(
+            setGhostPosition(state.previewGhost2, CCPoint(
                 frameA.pos2.x + (frameB.pos2.x - frameA.pos2.x) * frac,
                 frameA.pos2.y + (frameB.pos2.y - frameA.pos2.y) * frac));
             state.previewGhost2->setRotation(frameA.rot2 + (frameB.rot2 - frameA.rot2) * frac);
