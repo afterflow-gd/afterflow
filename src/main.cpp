@@ -782,6 +782,9 @@ namespace {
     // true only while PlayerObject::create is building one of our simulation ghosts,
     // so the constructor can drop effect-node pointers inherited from the live player
     bool g_ghostUnderConstruction = false;
+    // one-shot bypass so ensureGhostTrails can run vanilla setupStreak on a
+    // ghost (our own suppression hook would otherwise swallow it)
+    bool g_forceVanillaEffects = false;
     // >0 while ghost teardown runs: the slots are already null by then, so
     // effect hooks cannot match the outgoing ghosts by slot any more and must
     // stay suppressed for the whole synchronous teardown window instead
@@ -11956,6 +11959,22 @@ finally {
         }
     }
 
+    // setupStreak suppression leaves the trail nodes (m_regularTrail at
+    // +0x7a8, m_shipStreak, m_waveTrail) null on ghosts, but
+    // PlayerObject::setPosition dereferences them unconditionally and
+    // copyAttributes virtual-calls setPosition on the ghost during every
+    // copyState - first click in the wrong mode crashed reading [0x0] inside
+    // setPosition. create them for real once (bypassing our suppression);
+    // teardown/sweep already null these fields before the nodes are freed.
+    void ensureGhostTrails(PlayerObject* ghostPlayer) {
+        if (!ghostPlayer || (ghostPlayer->m_regularTrail && ghostPlayer->m_shipStreak && ghostPlayer->m_waveTrail)) {
+            return;
+        }
+        g_forceVanillaEffects = true;
+        ghostPlayer->setupStreak();
+        g_forceVanillaEffects = false;
+    }
+
     void setGhostPosition(PlayerObject* ghostPlayer, CCPoint const& position) {
         if (!ghostPlayer) {
             return;
@@ -11993,6 +12012,7 @@ finally {
         ghostPlayer->m_playEffects = false;
         ghostPlayer->unscheduleUpdate();
         ghostPlayer->stopAllActions();
+        ensureGhostTrails(ghostPlayer);
         state.ghostRenderLayer->addChild(ghostPlayer);
         return ghostPlayer;
     }
@@ -12143,6 +12163,7 @@ finally {
 
     void copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
         ensureGhostArt(ghostPlayer);
+        ensureGhostTrails(ghostPlayer);
         ghostPlayer->CCNode::setVisible(false);
         ghostPlayer->resetTouchedRings(true);
         // keep the ghost's own retain-owned members across the copy: in
@@ -15034,6 +15055,9 @@ class $modify(BufPlayerObject, PlayerObject) {
     // hooked; it only clears the ghost's own copied pending pointer, which is safe
 
     bool ghostEffect() {
+        if (g_forceVanillaEffects) {
+            return false;
+        }
         // preview ghosts run outside isSimulating too (they replay a recorded
         // path, not a search): their unsuppressed effect spawns are what put
         // orphaned nodes into the ghost's m_particleSystems in the first place.
