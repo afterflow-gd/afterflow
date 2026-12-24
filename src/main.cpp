@@ -14814,7 +14814,7 @@ class $modify(BufPauseLayer, PauseLayer) {
         // tick so the fallback spot lands where the gear actually is
         this->runAction(CCSequence::create(
             CCDelayTime::create(0.02f),
-            CallFuncExt::create([this, button] {
+            CallFuncExt::create([this, button, size] {
                 if (button->getParent() != this) {
                     return;
                 }
@@ -14824,18 +14824,26 @@ class $modify(BufPauseLayer, PauseLayer) {
                 }
                 CCPoint world = gear->getParent()->convertToWorldSpace(gear->getPosition());
                 CCPoint local = this->convertToNodeSpace(world);
-                float const w = gear->getContentSize().width * gear->getScaleX();
-                float const h = gear->getContentSize().height * gear->getScaleY();
-                float const gap = 8.f;
-                float const sz = button->getContentSize().width;
-                CCPoint spot(local.x, local.y - h * 0.5f - gap - sz * 0.5f);
-                if (spot.y - sz * 0.5f < 4.f) {
-                    spot = CCPoint(local.x - w * 0.5f - gap - sz * 0.5f, local.y);
+                float scaleX = 1.f;
+                float scaleY = 1.f;
+                for (CCNode* node = gear; node && node != this; node = node->getParent()) {
+                    scaleX *= node->getScaleX();
+                    scaleY *= node->getScaleY();
                 }
-                auto safeArea = pauseSafeArea();
-                spot.x = std::clamp(spot.x, safeArea.getMinX() + sz * 0.5f, safeArea.getMaxX() - sz * 0.5f);
-                spot.y = std::clamp(spot.y, safeArea.getMinY() + sz * 0.5f, safeArea.getMaxY() - sz * 0.5f);
-                button->setPosition(spot);
+                float const w = gear->getContentSize().width * scaleX;
+                float const h = gear->getContentSize().height * scaleY;
+                float const gap = 8.f;
+                // the button node is a full-screen layer: its content size is
+                // the screen, not the icon. use the real icon size or the spot
+                // maths lands the button hundreds of pixels off-screen (the
+                // split-second flash in the pause menu), and move only the
+                // icon via settleAt: setPosition would shift the whole layer.
+                // settleAt also keeps any position the player dragged to.
+                CCPoint spot(local.x, local.y - h * 0.5f - gap - size * 0.5f);
+                if (spot.y - size * 0.5f < 4.f) {
+                    spot = CCPoint(local.x - w * 0.5f - gap - size * 0.5f, local.y);
+                }
+                button->settleAt(spot);
             }),
             nullptr
         ));

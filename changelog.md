@@ -1,3 +1,7 @@
+# v2.3.9
+- **Pause menu button no longer vanishes after a split-second flash (mobile).** The delayed re-anchor in `PauseLayer::customSetup` used the button layer's content size (the full screen) as the icon size and called `setPosition` on the whole full-screen layer, throwing the icon hundreds of pixels off-screen 0.02s after it was placed correctly. It now uses the real icon size and `settleAt` (moves only the icon, keeps dragged positions, clamps to the safe area). Shadow mode was not the cause.
+- Bumped version to `2.3.9`.
+
 # v2.3.8
 - **No more stray ghost icons floating in the level.** The qualified `CCNode::setVisible(false)` used since the Android art fix bypasses `PlayerObject::setVisible` — the override is what hides `m_mainLayer` and the icon/vehicle sprites — so simulation ghosts left their art visible at the last predicted position. Sim ghost art is now hidden directly (creation, state copy, and sim exit); preview ghosts stay visible on purpose.
 - Bumped version to `2.3.8`.
