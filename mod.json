@@ -363,6 +363,16 @@
       "description": "show a slow-motion ghost replay of buffered orb clicks while you keep playing at full speed",
       "default": true
     },
+    "migrate-v231": {
+      "type": "bool",
+      "name": "migrate v2.3.1 mobile defaults",
+      "description": "one-time internal migration, not shown to users",
+      "default": false,
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
     "ghost-preview-speed": {
       "type": "float",
       "name": "ghost preview speed",

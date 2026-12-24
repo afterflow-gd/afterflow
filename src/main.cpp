@@ -668,6 +668,8 @@ namespace {
         bool performanceLogEnabled = false;
         int simulationRunCount = 0;
         long simulatedTickCount = 0;
+        int clickSimCount = 0;
+        bool clickBudgetActive = false;
         bool clickBetweenFramesSync = true;
         float firstStepScale = 1.f;
         bool isInRealUpdate = false;
@@ -875,11 +877,30 @@ namespace {
     };
 
     bool isMobileHost() {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_IOS) || defined(GEODE_IS_ANDROID)
         return true;
 #else
         return false;
 #endif
+    }
+
+    // saved values from older builds defeat new setting defaults (Geode never
+    // overwrites them), so once per version force the mobile float on and the
+    // shadow toggle off; without this, upgraders who saved floating=false under
+    // the old default would stay button-less forever.
+    void migrateMobileDefaults231() {
+        if (!isMobileHost()) {
+            return;
+        }
+        auto* mod = Mod::get();
+        if (!mod || mod->getSavedValue<bool>("migrate-v231", false)) {
+            return;
+        }
+        mod->setSettingValue<bool>("mobile-floating-button-in-game", true);
+        mod->setSettingValue<bool>("mobile-floating-button-pause-menu", true);
+        mod->setSettingValue<bool>("mobile-shadow-toggle", false);
+        mod->setSavedValue("migrate-v231", true);
+        log::info("afterflow: migration applied - mobile buttons default on, shadow off");
     }
 
     // A phone can have a real keyboard plugged in: android tablets and bluetooth
@@ -3363,7 +3384,10 @@ finally {
     }
 
     bool isGhost(PlayerObject* playerObject) {
-        return playerObject && (playerObject == state.ghostPlayer1 || playerObject == state.ghostPlayer2);
+        // preview ghosts are real PlayerObjects too: death/checkpoint/trigger hooks
+        // gated on this must skip them exactly like the simulation ghosts
+        return playerObject && (playerObject == state.ghostPlayer1 || playerObject == state.ghostPlayer2
+            || playerObject == state.previewGhost1 || playerObject == state.previewGhost2);
     }
 
     void resetPending() {
@@ -3371,6 +3395,9 @@ finally {
         state.inputShiftTicks = 0;
         state.waveNextShiftTicks = 0;
         state.releaseShiftTicks = 0;
+        state.rapidInputTicks = 0;
+        state.ticksSinceInput = 999;
+        state.retapTick = -1;
         if (!state.recordingGhost) {
             dropPreviewGhosts();
         }
@@ -3423,8 +3450,8 @@ finally {
         state.waveVersion46Mode = false;
         state.waveMarginEnabled = true;
         state.orbWindowTicks = 10;
-        state.ghostPreviewEnabled = Mod::get()->getSavedValue<bool>("ghost-preview", true);
-        state.ghostPreviewSpeed = std::clamp(static_cast<float>(Mod::get()->getSavedValue<double>("ghost-preview-speed", 0.25)), 0.05f, 1.f);
+        state.ghostPreviewEnabled = Mod::get()->getSettingValue<bool>("ghost-preview");
+        state.ghostPreviewSpeed = std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("ghost-preview-speed")), 0.05f, 1.f);
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
@@ -6326,6 +6353,7 @@ finally {
         void updateModeIcons();
         void setConfigStatus(std::string const& text, bool ok);
         void layout();
+        void layoutLauncherButton();
         CCPoint defaultLauncherPosition() const;
         CCPoint clampLauncherPosition(CCPoint const& position) const;
         void saveLauncherPosition();
@@ -7761,7 +7789,9 @@ finally {
 
     void AfterflowOverlay::rebuildDeckTick(float) {
         m_rebuildQueued = false;
-        if (isRunning()) {
+        // a tick queued on an outgoing overlay during a scene transition must not
+        // rebuild it (glass::release and deck teardown against a dying scene)
+        if (isRunning() && g_afterflowOverlay == this && g_afterflowOverlayScene == CCScene::get()) {
             rebuildDeck();
         }
     }
@@ -7770,6 +7800,11 @@ finally {
         auto winSize = CCDirector::get()->getWinSize();
         m_lastLayoutWinSize = winSize;
         setContentSize(winSize);
+        // every layout re-derives launcher visibility: an edge-sampled hidden state
+        // would otherwise stick for the overlay's whole life
+        if (isMobileHost()) {
+            refreshLauncher();
+        }
         if (m_scrim) {
             m_scrim->changeWidthAndHeight(winSize.width, winSize.height);
         }
@@ -7801,6 +7836,8 @@ finally {
 
         double savedX = Mod::get()->getSavedValue<double>("ui-button-x", -1.0);
         double savedY = Mod::get()->getSavedValue<double>("ui-button-y", -1.0);
+        if (!std::isfinite(savedX)) savedX = -1.0;
+        if (!std::isfinite(savedY)) savedY = -1.0;
         // mid-drag the live position wins: recomputing from the saved spot here would
         // snap the float back (saved only on release) and stale the drag offset
         if (!m_isDraggingLauncher) {
@@ -7814,7 +7851,28 @@ finally {
                 m_launcherPosition = defaultLauncherPosition();
             }
         }
+        if (!std::isfinite(m_launcherPosition.x) || !std::isfinite(m_launcherPosition.y)) {
+            m_launcherPosition = defaultLauncherPosition();
+        }
         m_launcherPosition = clampLauncherPosition(m_launcherPosition);
+        m_launcher->setPosition(m_launcherPosition);
+    }
+
+    void AfterflowOverlay::layoutLauncherButton() {
+        if (!m_launcher) {
+            return;
+        }
+        float const margin = 34.f * m_launcherScale + 2.f;
+        float minX = m_safeArea.getMinX() + margin;
+        float maxX = m_safeArea.getMaxX() - margin;
+        float minY = m_safeArea.getMinY() + margin;
+        float maxY = m_safeArea.getMaxY() - margin;
+        if (minX > maxX || minY > maxY || !std::isfinite(m_launcherPosition.x) || !std::isfinite(m_launcherPosition.y)) {
+            m_launcherPosition = defaultLauncherPosition();
+            if (minX > maxX) minX = maxX = m_safeArea.getMidX();
+            if (minY > maxY) minY = maxY = m_safeArea.getMidY();
+        }
+        m_launcherPosition = CCPoint(std::clamp(m_launcherPosition.x, minX, maxX), std::clamp(m_launcherPosition.y, minY, maxY));
         m_launcher->setPosition(m_launcherPosition);
     }
 
@@ -7833,7 +7891,7 @@ finally {
         // switch) is the way in, so the float stays out of the way there instead of doubling it.
         // the pause state is derived, not only edge-fed: a pause menu that opened before this
         // overlay was built would otherwise leave the flag stale and double the button
-        bool const inPauseMenu = m_inPauseMenu || (CCScene::get() && findDescendant<PauseLayer>(CCScene::get()) != nullptr);
+        bool const inPauseMenu = CCScene::get() && findDescendant<PauseLayer>(CCScene::get()) != nullptr;
         m_inPauseMenu = inPauseMenu;
         bool const hideAllMobileButtons = mobileShadowToggleEnabled();
         bool const wanted = !m_isOpen && !inPauseMenu && !hideAllMobileButtons && showGameFloatingButton();
@@ -7870,6 +7928,10 @@ finally {
     }
 
     void AfterflowOverlay::saveLauncherPosition() {
+        // never persist NaN: it would poison the launcher position on every launch
+        if (!std::isfinite(m_launcherPosition.x) || !std::isfinite(m_launcherPosition.y)) {
+            return;
+        }
         float width = std::max(1.f, m_safeArea.size.width);
         float height = std::max(1.f, m_safeArea.size.height);
         double normalizedX = (m_launcherPosition.x - m_safeArea.getMinX()) / width;
@@ -9360,6 +9422,11 @@ finally {
         if (currentWinSize.width != m_lastLayoutWinSize.width || currentWinSize.height != m_lastLayoutWinSize.height) {
             layout();
         }
+        // the launcher's wanted-visibility is edge-triggered; re-assert it every
+        // tick so a wrong state sampled at a transition moment self-heals
+        if (isMobileHost()) {
+            refreshLauncher();
+        }
         auto* scene = CCScene::get();
         bool popupOpen = false;
         if (scene) {
@@ -9384,6 +9451,10 @@ finally {
     }
 
     void AfterflowOverlay::onEnter() {
+        // a reused overlay must not keep stale panel/visibility state from the
+        // scene it was born in
+        m_popupHidden = false;
+        setVisible(true);
         if (desktopControlsActive()) {
             setMouseEnabled(m_isOpen);
         }
@@ -11596,9 +11667,12 @@ finally {
     }
 
     void detachAfterflowOverlay() {
-        if (auto* overlay = activeAfterflowOverlay()) {
-            overlay->closePanel();
-            overlay->removeFromParentAndCleanup(true);
+        // operate on the stored overlay directly: during a scene transition the
+        // scene check in activeAfterflowOverlay() would no-op exactly when detach
+        // matters most (editor init), leaving the old overlay alive in the old scene
+        if (g_afterflowOverlay) {
+            g_afterflowOverlay->closePanel();
+            g_afterflowOverlay->removeFromParentAndCleanup(true);
         }
         g_afterflowOverlay = nullptr;
         g_afterflowOverlayScene = nullptr;
@@ -11614,8 +11688,13 @@ finally {
         if (!scene) {
             return;
         }
-        if (g_afterflowOverlay && g_afterflowOverlayScene == scene) {
+        if (g_afterflowOverlay && g_afterflowOverlayScene == scene && g_afterflowOverlay->getParent() == scene) {
             return;
+        }
+        if (g_afterflowOverlay && g_afterflowOverlayScene != scene) {
+            // previous scene's overlay: detach it instead of orphaning it with live
+            // touch delegates and scheduler actions in the outgoing scene
+            detachAfterflowOverlay();
         }
         if (editorSceneActive(scene)) {
             g_inEditor = true;
@@ -11658,6 +11737,11 @@ finally {
             if (runningScene != scene) {
                 if (attempts < 120) {
                     queueOverlayBuild(scene, attempts + 1);
+                }
+                else if (!typeinfo_cast<CCTransitionScene*>(runningScene) && !editorSceneActive(runningScene)) {
+                    // the captured scene never ran (long transition): build on the
+                    // scene that is actually running instead of losing the overlay
+                    buildAfterflowOverlay(runningScene);
                 }
                 return;
             }
@@ -11768,7 +11852,9 @@ finally {
             }
             state.ghostRenderLayer->retain();
         }
+        g_ghostUnderConstruction = true;
         auto* ghostPlayer = PlayerObject::create(1, 1, gameLayer, state.ghostRenderLayer, true);
+        g_ghostUnderConstruction = false;
         if (!ghostPlayer) {
             return nullptr;
         }
@@ -11801,9 +11887,51 @@ finally {
             return;
         }
         auto* childArray = state.ghostRenderLayer->getChildren();
-        while (childArray && childArray->count() > state.ghostLayerBaseIndex) {
+        // bounded, and null ghost pointers into swept nodes first: removing a child
+        // can free effect nodes the ghosts still point at, and the next simulated
+        // update then derefs freed memory (silent death, no crashlog). A hook that
+        // re-adds a child during removal must not spin this loop forever either.
+        int iterations = 0;
+        while (childArray && childArray->count() > state.ghostLayerBaseIndex && iterations < 256) {
+            ++iterations;
+            unsigned const beforeCount = childArray->count();
             auto* childNode = static_cast<CCNode*>(childArray->lastObject());
+            if (!childNode) {
+                break;
+            }
+            for (auto* ghostPlayer : { state.ghostPlayer1, state.ghostPlayer2 }) {
+                if (!ghostPlayer) {
+                    continue;
+                }
+                if (static_cast<CCNode*>(ghostPlayer->m_playerGroundParticles) == childNode) ghostPlayer->m_playerGroundParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_trailingParticles) == childNode) ghostPlayer->m_trailingParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_shipClickParticles) == childNode) ghostPlayer->m_shipClickParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_vehicleGroundParticles) == childNode) ghostPlayer->m_vehicleGroundParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_ufoClickParticles) == childNode) ghostPlayer->m_ufoClickParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_robotBurstParticles) == childNode) ghostPlayer->m_robotBurstParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_dashParticles) == childNode) ghostPlayer->m_dashParticles = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles1) == childNode) ghostPlayer->m_swingBurstParticles1 = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles2) == childNode) ghostPlayer->m_swingBurstParticles2 = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_landParticles0) == childNode) ghostPlayer->m_landParticles0 = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_landParticles1) == childNode) ghostPlayer->m_landParticles1 = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_dashFireSprite) == childNode) ghostPlayer->m_dashFireSprite = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_dashSpritesContainer) == childNode) ghostPlayer->m_dashSpritesContainer = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_regularTrail) == childNode) ghostPlayer->m_regularTrail = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_shipStreak) == childNode) ghostPlayer->m_shipStreak = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_waveTrail) == childNode) ghostPlayer->m_waveTrail = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_ghostTrail) == childNode) ghostPlayer->m_ghostTrail = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_swingFireMiddle) == childNode) ghostPlayer->m_swingFireMiddle = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_swingFireBottom) == childNode) ghostPlayer->m_swingFireBottom = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_swingFireTop) == childNode) ghostPlayer->m_swingFireTop = nullptr;
+                if (static_cast<CCNode*>(ghostPlayer->m_dashRing) == childNode) ghostPlayer->m_dashRing = nullptr;
+                if (ghostPlayer->m_particleSystems) {
+                    ghostPlayer->m_particleSystems->removeObject(childNode);
+                }
+            }
             state.ghostRenderLayer->removeChild(childNode, true);
+            if (childArray->count() >= beforeCount) {
+                break;
+            }
         }
     }
 
@@ -12050,7 +12178,9 @@ finally {
         ghostPlayer->m_canPlaceCheckpoint = realPlayer->m_canPlaceCheckpoint;
         ghostPlayer->m_quickCheckpointMode = realPlayer->m_quickCheckpointMode;
         ghostPlayer->m_onFlyCheckpointTries = realPlayer->m_onFlyCheckpointTries;
-        ghostPlayer->m_pendingCheckpoint = realPlayer->m_pendingCheckpoint;
+        // never alias the real player's pending checkpoint object into a ghost: a
+        // preview ghost runs outside simulation suppression and could act on it
+        ghostPlayer->m_pendingCheckpoint = nullptr;
 
         ghostPlayer->m_lastGroundObject = realPlayer->m_lastGroundObject;
         ghostPlayer->m_preLastGroundObject = realPlayer->m_preLastGroundObject;
@@ -12211,6 +12341,8 @@ finally {
 
     enum class SimEnd { Ok, StopSearch };
 
+    double clickMs();
+
     struct WavePattern {
         int holdTicks = 4;
         int gapTicks = 4;
@@ -12220,6 +12352,9 @@ finally {
 
     int simulate(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int delayTicks, bool isDown, int horizonTicks, int releaseAfterTicks,
         int stopAtTick, SimEnd* simulationEnd) {
+        if (!simulationEnd) {
+            return -1;
+        }
         *simulationEnd = SimEnd::Ok;
         // reset the orb-probe outputs even on the early return below, or alignOrb reads
         // last level's ring pointer as if this level's ghost had just touched it
@@ -12235,10 +12370,30 @@ finally {
         state.pressOrbRingObject = nullptr;
         state.pressOrbTick = -1;
         state.inputTickIndex = delayTicks;
-        if (!state.ghostPlayer1 || !player1) {
-            return horizonTicks;
+        if (!gameLayer || !state.ghostPlayer1 || !player1) {
+            *simulationEnd = SimEnd::StopSearch;
+            return -1;
         }
+        if (state.clickBudgetActive && ++state.clickSimCount > 120) {
+            *simulationEnd = SimEnd::StopSearch;
+            return -1;
+        }
+        ++state.simulationRunCount;
         state.isSimulating = true;
+        // restore + flag clear must run on every exit path: an interrupted sim that
+        // leaves isSimulating set suppresses real input/death hooks (apparent freeze)
+        struct SimGuard {
+            ~SimGuard() {
+                restoreObjects();
+                if (state.ghostPlayer1) {
+                    state.ghostPlayer1->stopAllActions();
+                }
+                if (state.ghostPlayer2) {
+                    state.ghostPlayer2->stopAllActions();
+                }
+                state.isSimulating = false;
+            }
+        } simGuard;
 
         bool isSecondPlayer = isDual && state.ghostPlayer2 && player2;
         state.hasRealRectangle = state.ignoreTouchingObjects;
@@ -12273,7 +12428,8 @@ finally {
         bool isUfoRun = state.ufoSmartEnabled && (player1->m_isBird || (isSecondPlayer && player2->m_isBird));
 
         bool isBallRun = state.ballSmartEnabled && (player1->m_isBall || (isSecondPlayer && player2->m_isBall));
-        int totalTicks = delayTicks + horizonTicks;
+        int totalTicks = std::min(delayTicks + horizonTicks, 4096);
+        state.simulatedTickCount += totalTicks;
         int survivedTicks = 0;
         int airborneTicks = 0;
         int groundedTicks = 0;
@@ -12283,6 +12439,13 @@ finally {
 
         for (; currentTick < totalTicks; ++currentTick) {
             state.simulationTick = currentTick;
+            // the click budget used to be checked only between candidates, so one
+            // long simulation in a dense level could stall the main thread for
+            // seconds (freeze, then death from the late input); abort mid-sim instead
+            if ((currentTick & 63) == 0 && state.clickBudgetActive && clickMs() > state.budgetMilliseconds + 10.0) {
+                *simulationEnd = SimEnd::StopSearch;
+                break;
+            }
 
             if (currentTick == delayTicks && !state.skipPressHandling) {
                 pressGhost(state.ghostPlayer1, isDown, true);
@@ -12401,12 +12564,7 @@ finally {
         if ((hasDied || state.hasGhostHitPortal) && currentTick < delayTicks) {
             *simulationEnd = SimEnd::StopSearch;
         }
-        restoreObjects();
-        state.ghostPlayer1->stopAllActions();
-        if (state.ghostPlayer2) {
-            state.ghostPlayer2->stopAllActions();
-        }
-        state.isSimulating = false;
+        // restoreObjects + flag clear run in SimGuard on every exit path
         return isSafe ? horizonTicks : survivedTicks;
     }
 
@@ -12423,6 +12581,19 @@ finally {
         for (auto** ghostSlot : { &state.previewGhost1, &state.previewGhost2 }) {
             if (*ghostSlot) {
                 (*ghostSlot)->stopAllActions();
+                if (detachFromParent && (*ghostSlot)->m_particleSystems) {
+                    // effect nodes the ghost spawned live as siblings under the game
+                    // layer, not inside it: detach them before the ghost destructor
+                    // releases them, or the layer keeps drawing freed children
+                    auto* systems = (*ghostSlot)->m_particleSystems;
+                    for (int index = static_cast<int>(systems->count()) - 1; index >= 0; --index) {
+                        if (auto* node = typeinfo_cast<CCNode*>(systems->objectAtIndex(static_cast<unsigned>(index)))) {
+                            if (node->getParent() && node->getParent() != *ghostSlot) {
+                                node->removeFromParentAndCleanup(true);
+                            }
+                        }
+                    }
+                }
                 if (!detachFromParent) {
                     (*ghostSlot)->setVisible(false);
                 }
@@ -12460,6 +12631,13 @@ finally {
         if (!ghost) {
             return;
         }
+        // the toggles run vanilla code that touches level objects: run them
+        // suppressed like a simulation so death/checkpoint/trigger hooks skip
+        // this ghost, and never call update(0.f) afterwards (vanilla update
+        // divides by dt in its ship/bird/wave branches, and its spawned effects
+        // land as unswept siblings under the live game layer)
+        bool const wasSimulating = state.isSimulating;
+        state.isSimulating = true;
         switch (mode) {
             case 1: ghost->toggleFlyMode(true, true); break;
             case 2: ghost->toggleRollMode(true, true); break;
@@ -12478,10 +12656,8 @@ finally {
                 ghost->toggleSwingMode(false, true);
                 break;
         }
-        // the preview ghost never runs its per-frame update, and the vehicle sprite
-        // swap only happens inside it, so run one zero-length update to refresh the
-        // form visuals; position/rotation are overwritten by the caller right after
-        ghost->update(0.f);
+        state.isSimulating = wasSimulating;
+        ghost->updatePlayerArt();
         ghost->unscheduleUpdate();
         ghost->stopAllActions();
         log::info("preview ghost form -> {}", mode);
@@ -12489,7 +12665,9 @@ finally {
 
     PlayerObject* makePreviewGhost(PlayLayer* gameLayer, PlayerObject* realPlayer, PlayerObject** ghostSlot, ccColor3B tint) {
         if (!*ghostSlot) {
+            g_ghostUnderConstruction = true;
             auto* ghost = PlayerObject::create(1, 1, gameLayer, gameLayer, true);
+            g_ghostUnderConstruction = false;
             if (!ghost) {
                 return nullptr;
             }
@@ -12547,7 +12725,10 @@ finally {
             return;
         }
         if (state.previewGhost1 && state.previewGhost1->getParent() != gameLayer) {
+            // dropPreviewGhosts clears the trail: fall through would read back() on
+            // an empty vector (UB). Bail out; the next record rebuilds the preview.
             dropPreviewGhosts();
+            return;
         }
         if (!state.previewGhost1 && !makePreviewGhost(gameLayer, player1, &state.previewGhost1, ccc3(90, 210, 255))) {
             state.previewActive = false;
@@ -12561,10 +12742,20 @@ finally {
         if (state.previewTrail.back().hasSecond && isDual && player2 && !state.previewGhost2) {
             makePreviewGhost(gameLayer, player2, &state.previewGhost2, ccc3(255, 170, 80));
         }
-        float tickSeconds = state.tickLengthSeconds > 0.f ? state.tickLengthSeconds : TICK_DURATION;
+        if (!std::isfinite(deltaTime) || deltaTime <= 0.f) {
+            dropPreviewGhosts();
+            return;
+        }
+        float tickSeconds = (state.tickLengthSeconds > 0.0001f && std::isfinite(state.tickLengthSeconds)) ? state.tickLengthSeconds : TICK_DURATION;
         state.previewClockTicks += (deltaTime * state.ghostPreviewSpeed) / std::max(tickSeconds, 0.0001f);
+        if (!std::isfinite(state.previewClockTicks) || state.previewClockTicks < 0.f || state.previewTrail.size() < 2) {
+            // a NaN clock (hitch-frame dt poisoning the tick EMA) makes the size_t
+            // cast below undefined; drop the preview instead of reading wild memory
+            dropPreviewGhosts();
+            return;
+        }
         size_t lastIndex = state.previewTrail.size() - 1;
-        float clock = state.previewClockTicks;
+        float clock = std::clamp(state.previewClockTicks, 0.f, static_cast<float>(lastIndex));
         if (clock >= static_cast<float>(lastIndex)) {
             auto const& frame = state.previewTrail[lastIndex];
             state.previewGhost1->setPosition(frame.pos1);
@@ -12578,8 +12769,10 @@ finally {
         }
         size_t index = static_cast<size_t>(clock);
         float frac = clock - static_cast<float>(index);
-        auto const& frameA = state.previewTrail[index];
-        auto const& frameB = state.previewTrail[index + 1];
+        // copies, not references: applyPreviewMode below runs vanilla code that can
+        // re-enter reset hooks and clear/reallocate the trail mid-frame
+        auto const frameA = state.previewTrail[index];
+        auto const frameB = state.previewTrail[index + 1];
         state.previewGhost1->setPosition(CCPoint(
             frameA.pos1.x + (frameB.pos1.x - frameA.pos1.x) * frac,
             frameA.pos1.y + (frameB.pos1.y - frameA.pos1.y) * frac));
@@ -12594,14 +12787,23 @@ finally {
         if (frameA.mode1 != state.previewMode1) {
             applyPreviewMode(state.previewGhost1, frameA.mode1);
             state.previewMode1 = frameA.mode1;
+            if (!state.previewGhost1) {
+                return;
+            }
             state.previewGhost1->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(90, 210, 255));
             state.previewGhost1->setOpacity(190);
         }
         if (state.previewGhost2 && frameA.hasSecond && frameA.mode2 != state.previewMode2) {
             applyPreviewMode(state.previewGhost2, frameA.mode2);
             state.previewMode2 = frameA.mode2;
+            if (!state.previewGhost2) {
+                return;
+            }
             state.previewGhost2->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(255, 170, 80));
             state.previewGhost2->setOpacity(190);
+        }
+        if (!state.previewGhost1) {
+            return;
         }
         if (tintState != state.previewTintState) {
             state.previewTintState = tintState;
@@ -13007,6 +13209,7 @@ finally {
         int targetTick = std::min(horizonTicks, baseDelay + st(12));
         debugBestDelay = 0;
         debugBestResult = -1;
+        int sameCrashStreak = 0;
         for (int candidateDelay = 1; candidateDelay <= maxDelayTicks; ++candidateDelay) {
             SimEnd simulationEnd;
             int candidateResult = waveScore(gameLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, targetTick, &simulationEnd);
@@ -13028,6 +13231,9 @@ finally {
                     }
                 }
                 return candidateDelay;
+            }
+            if (sameCrash(candidateDelay, candidateResult, baseDelay, sameCrashStreak)) {
+                return 0;
             }
             if (std::chrono::duration<double, std::milli>(clock::now() - startTime).count() > state.budgetMilliseconds) {
                 say("prediction budget hit at +{} ticks", candidateDelay);
@@ -13126,6 +13332,13 @@ finally {
         }
         clickStartTime = std::chrono::steady_clock::now();
         clickBudget();
+        state.clickSimCount = 0;
+        state.clickBudgetActive = true;
+        struct ClickGuard {
+            ~ClickGuard() {
+                state.clickBudgetActive = false;
+            }
+        } clickGuard;
         auto* playLayer = GameManager::get()->m_playLayer;
         if (!playLayer) {
             return false;
@@ -13208,21 +13421,30 @@ finally {
         bool isMini = (isPlayer1Wave && player1->m_vehicleSize < 1.f) || (player2 && player2->m_isDart && player2->m_vehicleSize < 1.f);
 
         int spamGapTicks = st(hasShip && !hasWave ? std::clamp(state.shipSpamGapTicks, 2, 40) : std::clamp(state.spamGapTicks, 4, 40));
-        if (state.ticksSinceInput < spamGapTicks) {
-            ++state.rapidInputTicks;
+        // count presses only: resetting the gap clock on releases too made ordinary
+        // fast tap-tap-tap reach the spam streak and compress the whole queue
+        if (isDown) {
+            if (state.ticksSinceInput < spamGapTicks) {
+                ++state.rapidInputTicks;
+            }
+            else {
+                state.rapidInputTicks = 0;
+            }
+            state.ticksSinceInput = 0;
         }
-        else {
-            state.rapidInputTicks = 0;
-        }
-        state.ticksSinceInput = 0;
         bool hasUfo = player1->m_isBird || (player2 && player2->m_isBird);
         bool hasBall = player1->m_isBall || (player2 && player2->m_isBall);
         bool hasSwing = player1->m_isSwing || (player2 && player2->m_isSwing);
         if ((hasWave || hasShip || (hasUfo && state.ufoSmartEnabled) || (hasBall && state.ballSmartEnabled) || (hasSwing && state.swingSmartEnabled)) &&
             state.rapidInputTicks >= SPAM_STREAK_COUNT) {
             if (!state.queuedInputs.empty()) {
-                for (size_t index = 0; index < state.queuedInputs.size(); ++index) {
-                    state.queuedInputs[index].ticksRemaining = static_cast<int>(index);
+                // never rewrite a buffered save's delays to immediate ticks: that
+                // fires a press searched for +Nt on the very next update (death).
+                // the legacy compression only applies to raw (unshifted) spam queues
+                if (state.inputShiftTicks <= 0) {
+                    for (size_t index = 0; index < state.queuedInputs.size(); ++index) {
+                        state.queuedInputs[index].ticksRemaining = static_cast<int>(index);
+                    }
                 }
                 if (state.queuedInputs.back().isDown != isDown) {
                     queueInput(static_cast<int>(state.queuedInputs.size()), isDown);
@@ -13535,6 +13757,9 @@ finally {
         }
         if (state.queuedInputs.empty()) {
             state.inputShiftTicks = 0;
+            // a buffered press's release shift must expire with the burst: keeping
+            // it would silently delay the next release, however long the hold lasted
+            state.releaseShiftTicks = 0;
         }
     }
 }
@@ -13552,6 +13777,7 @@ $on_mod(Loaded) {
         Mod::get()->setSavedValue("stage-schema", STAGE_SCHEMA_VERSION);
     }
     state.stageIndex = savedStageIndex;
+    migrateMobileDefaults231();
     readSettings();
     applyStage();
     removeLegacyTerminalLogs();
@@ -13569,9 +13795,9 @@ $on_mod(Loaded) {
         // keep the sticky editor flag in step with the scene that actually arrived, so a
         // missed editor exit/init can never wedge the keybinds off for the whole session
         g_inEditor = g_currentSceneIsEditor;
-        // the overlay of the previous scene goes away with that scene
-        g_afterflowOverlay = nullptr;
-        g_afterflowOverlayScene = nullptr;
+        // the overlay of the previous scene goes away with that scene: detach it
+        // (stop actions, unschedule) instead of orphaning it in the old scene
+        detachAfterflowOverlay();
         attachAfterflowOverlay(scene);
     });
     (void)sceneListener;
@@ -13593,8 +13819,16 @@ $on_mod(Loaded) {
     static auto pauseButtonListener = listenForSettingChanges<bool>("mobile-floating-button-pause-menu", [](bool) {
         refreshMobileButtons();
     });
-    static auto shadowToggleListener = listenForSettingChanges<bool>("mobile-shadow-toggle", [](bool) {
+    static auto shadowToggleListener = listenForSettingChanges<bool>("mobile-shadow-toggle", [](bool on) {
         refreshMobileButtons();
+        if (on) {
+            // shadow must never be a one-way trap: the panel row toggles it back,
+            // but the panel itself is only reachable through a button - so keep
+            // the overlay deck touchable regardless of the shadow state
+            if (auto* overlay = activeAfterflowOverlay()) {
+                overlay->setTouchEnabled(true);
+            }
+        }
         if (auto* overlay = activeAfterflowOverlay()) {
             overlay->refresh();
         }
@@ -13658,10 +13892,16 @@ $on_mod(Loaded) {
         if (overlay) {
             overlay->queueRebuildDeck();
         }
-        if (glassOn) {
-            // a setting change is not a place to compile a shader either: without the programs the
-            // backdrop waits for the tick that builds them, with them it is grabbed here
-            glass::captureBackdropWhenReady(overlay);
+        if (glassOn && overlay) {
+            // defer the capture out of the touch dispatch that wrote this setting:
+            // captureBackdropWhenReady hides the overlay and re-visits the scene,
+            // which inside ccTouchEnded leaves half-rebuilt deck buttons dead.
+            // queued behind the rebuild above either way (main-thread FIFO).
+            Loader::get()->queueInMainThread([overlay] {
+                if (activeAfterflowOverlay() == overlay) {
+                    glass::captureBackdropWhenReady(overlay);
+                }
+            });
         }
     });
     (void)styleListener;
@@ -13767,18 +14007,49 @@ class $modify(BufPlayLayer, PlayLayer) {
 
     void onExit() {
         log::info("afterflow: PlayLayer onExit, dropping ghosts");
-        dropGhosts(false);
+        // detach before releasing: release-only leaves ghosts parented to the dying
+        // layer, and their destructors then run against a half-torn-down parent
+        // (fast escape-exit crashes); detaching destroys them here, layer alive
+        dropGhosts();
         PlayLayer::onExit();
     }
 
     void resetLevel() {
-        dropPreviewGhosts();
-        resetPending();
+        // fresh simulation ghosts per attempt, exactly like init: copyState does not
+        // reset the ghosts' own containers/effect nodes, so reusing them across
+        // respawns poisons predictions until the level is re-entered. dropGhosts also
+        // discards any leaked snapshots/sets without restoring into freed objects.
+        dropGhosts();
+        auto* ghost1 = makeGhost(this);
+        auto* ghost2 = makeGhost(this);
+        if (!ghost1 || !ghost2 || !state.ghostRenderLayer) {
+            state.ghostPlayer1 = ghost1;
+            state.ghostPlayer2 = ghost2;
+            dropGhosts();
+        }
+        else {
+            state.ghostPlayer1 = ghost1;
+            state.ghostPlayer2 = ghost2;
+            state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
+        }
         forgetPress();
         state.hasRealInput = false;
         state.hasAppliedInput = false;
         state.wasAutoReleased = false;
+        state.ticksSinceInput = 999;
+        state.rapidInputTicks = 0;
+        state.lastOrbDelayTicks = 0;
+        state.tickDeltaX = 0.f;
+        state.tickLengthSeconds = TICK_DURATION;
         PlayLayer::resetLevel();
+    }
+
+    void resetLevelFromStart() {
+        // practice-restart path: queued inputs and streak state must not survive it
+        resetPending();
+        state.rapidInputTicks = 0;
+        state.ticksSinceInput = 999;
+        PlayLayer::resetLevelFromStart();
     }
 
 
@@ -13889,6 +14160,16 @@ namespace {
             logo->setAnchorPoint(CCPoint(0.5f, 0.5f));
             logo->setPosition(CCPoint(size * 0.5f, size * 0.5f));
             face->addChild(logo, 1);
+        }
+        else if (face->getChildrenCount() == 0) {
+            // logo sprites failed to load (e.g. resource lookup on iOS): draw a
+            // filled disc so the button is visible and findable, not an invisible
+            // touch region
+            auto* disc = CCDrawNode::create();
+            if (disc) {
+                disc->drawCircle(CCPoint(size * 0.5f, size * 0.5f), size * 0.38f, ccc4f(0.15f, 0.35f, 0.6f, 0.9f), 1.5f, ccc4f(0.35f, 0.75f, 1.f, 1.f), 32);
+                face->addChild(disc, 1);
+            }
         }
         return face;
     }
@@ -14113,7 +14394,9 @@ class $modify(BufPauseLayer, PauseLayer) {
             float width = settingsContent.width * scaleX;
             float height = settingsContent.height * scaleY;
             if (width > 1.f && height > 1.f) {
-                size = std::min(width, height) * 0.9f;
+                // clamp for touch: an accumulated ancestor scale can otherwise
+                // shrink the button to an untappable ~15px on scale-to-fit menus
+                size = std::clamp(std::min(width, height) * 0.9f, 44.f, 64.f);
                 CCPoint worldPosition = settingsButton->getParent()->convertToWorldSpace(settingsButton->getPosition());
                 CCPoint localPosition = this->convertToNodeSpace(worldPosition);
                 float const gap = 8.f;
@@ -14142,6 +14425,35 @@ class $modify(BufPauseLayer, PauseLayer) {
         this->addChild(button, 100);
         button->settleAt(fallback);
         button->setVisible(showPauseFloatingButton() && !mobileShadowToggleEnabled());
+        // matrices may not be settled during customSetup: re-anchor on the next
+        // tick so the fallback spot lands where the gear actually is
+        this->runAction(CCSequence::create(
+            CCDelayTime::create(0.02f),
+            CallFuncExt::create([this, button] {
+                if (button->getParent() != this) {
+                    return;
+                }
+                auto* gear = findPauseSettingsButton(this);
+                if (!gear || !gear->getParent()) {
+                    return;
+                }
+                CCPoint world = gear->getParent()->convertToWorldSpace(gear->getPosition());
+                CCPoint local = this->convertToNodeSpace(world);
+                float const w = gear->getContentSize().width * gear->getScaleX();
+                float const h = gear->getContentSize().height * gear->getScaleY();
+                float const gap = 8.f;
+                float const sz = button->getContentSize().width;
+                CCPoint spot(local.x, local.y - h * 0.5f - gap - sz * 0.5f);
+                if (spot.y - sz * 0.5f < 4.f) {
+                    spot = CCPoint(local.x - w * 0.5f - gap - sz * 0.5f, local.y);
+                }
+                auto safeArea = pauseSafeArea();
+                spot.x = std::clamp(spot.x, safeArea.getMinX() + sz * 0.5f, safeArea.getMaxX() - sz * 0.5f);
+                spot.y = std::clamp(spot.y, safeArea.getMinY() + sz * 0.5f, safeArea.getMaxY() - sz * 0.5f);
+                button->setPosition(spot);
+            }),
+            nullptr
+        ));
     }
 };
 
@@ -14181,13 +14493,15 @@ class $modify(BufEditorLayer, LevelEditorLayer) {
 
     void onExit() {
         g_inEditor = false;
-        dropGhosts(false);
+        dropGhosts();
         LevelEditorLayer::onExit();
     }
 
     void onStopPlaytest() {
         log::info("afterflow: editor onStopPlaytest, dropping ghosts");
-        dropGhosts(false);
+        // the editor layer survives stop-playtest: release-only would leave zombie
+        // preview PlayerObjects in its child list for updateVisibility to walk
+        dropGhosts();
         LevelEditorLayer::onStopPlaytest();
     }
 };
@@ -14311,9 +14625,16 @@ class $modify(BufPlayerObject, PlayerObject) {
             if (std::abs(deltaX) > 0.01f) {
                 state.tickDeltaX = deltaX;
             }
-            if (deltaTime > 0.f) {
+            if (deltaTime > 0.f && std::isfinite(deltaTime)) {
+                // a hitch frame (death, tab-out, freeze) must not replace the tick
+                // average outright: scaling all later searches by it corrupts them
                 float average = state.tickLengthSeconds;
-                state.tickLengthSeconds = (average > 0.f && std::abs(deltaTime - average) < average * 0.3f) ? average * 0.9f + deltaTime * 0.1f : deltaTime;
+                if (average > 0.f && std::abs(deltaTime - average) < average * 0.3f) {
+                    state.tickLengthSeconds = average * 0.9f + deltaTime * 0.1f;
+                }
+                else if (average <= 0.f || !std::isfinite(average)) {
+                    state.tickLengthSeconds = deltaTime;
+                }
             }
             if (gameLayer && !gameLayer->m_isPaused) {
                 advanceGhostPreview(gameLayer, this, gameLayer->m_player2, gameLayer->m_player2 != nullptr, deltaTime);
@@ -14494,6 +14815,7 @@ class $modify(BufPlayerObject, PlayerObject) {
 
     void startDashing(DashRingObject* dashRing) {
         if (state.isSimulating && isGhost(this)) {
+            snapshotObject(dashRing);
             if (state.inOrbBoost) {
                 if (!state.orbBoostAllowed || state.boostedOrbs.contains(dashRing)) {
                     // the dash orb may only be boosted by the press the real game sees
@@ -14554,15 +14876,18 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
             GJBaseGameLayer::collisionCheckObjects(playerObject, gameObjects, gameObjectCount, deltaTime);
             return;
         }
-        static GameObjectList relevantObjects;
-        relevantObjects.clear();
-        if (static_cast<int>(relevantObjects.capacity()) < gameObjectCount) {
-            relevantObjects.reserve(gameObjectCount);
+        // not static: vanilla activation below can re-enter this hook (dual player,
+        // teleport, another mod), and a shared buffer would corrupt the outer pass
+        GameObjectList relevantObjects;
+        if (gameObjectCount > 0) {
+            relevantObjects.reserve(static_cast<size_t>(gameObjectCount));
         }
 
         uint64_t keptTypesMask = state.smartEnabled ? (COLLIDING_OBJECT_TYPES | INTERACTABLE_OBJECT_TYPES) : COLLIDING_OBJECT_TYPES;
         bool hasRectangle = false;
         CCRect ghostRectangle;
+        bool hasGhostSnapshotRect = false;
+        CCRect ghostSnapshotRect;
         auto& objectList = *gameObjects;
         for (int index = 0; index < gameObjectCount; ++index) {
             auto* gameObject = objectList[index];
@@ -14591,9 +14916,20 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                 // the already-used gate in canBeActivatedByPlayer, and pre-inserting
                 // a gravity portal there would make it return false before the ghost
                 // ever touches it.
-                if ((typeBitMask & SNAPSHOT_OBJECT_TYPES) != 0
-                    || gameObject->m_objectType == GameObjectType::CollisionObject) {
-                    snapshotObject(gameObject);
+                if (((typeBitMask & SNAPSHOT_OBJECT_TYPES) != 0
+                    || gameObject->m_objectType == GameObjectType::CollisionObject)
+                    && playerObject) {
+                    if (!hasGhostSnapshotRect) {
+                        ghostSnapshotRect = playerObject->getObjectRect();
+                        ghostSnapshotRect.origin.x -= 30.f;
+                        ghostSnapshotRect.origin.y -= 30.f;
+                        ghostSnapshotRect.size.width += 60.f;
+                        ghostSnapshotRect.size.height += 60.f;
+                        hasGhostSnapshotRect = true;
+                    }
+                    if (ghostSnapshotRect.intersectsRect(gameObject->getObjectRect())) {
+                        snapshotObject(gameObject);
+                    }
                 }
                 continue;
             }
