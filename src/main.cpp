@@ -627,6 +627,8 @@ namespace {
         bool practiceModeOnly = true;
         int groundHorizonTicks = 130;
         int releaseShiftTicks = 0;
+        int orbHoldFloorTicks = -1;
+        int orbPressDeliveredTick = -1;
         int waveHorizonTicks = 65;
         bool assumeOrbHits = true;
         bool isHeld1 = false, isHeld2 = false;
@@ -3438,6 +3440,8 @@ finally {
         state.inputShiftTicks = 0;
         state.waveNextShiftTicks = 0;
         state.releaseShiftTicks = 0;
+        state.orbHoldFloorTicks = -1;
+        state.orbPressDeliveredTick = -1;
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
         state.retapTick = -1;
@@ -13851,6 +13855,12 @@ finally {
         if (!state.queuedInputs.empty()) {
             int afterTicks = state.queuedInputs.back().ticksRemaining;
             int delayTicks = state.inputShiftTicks - earlyTicks;
+            // an orb-aligned press was simulated with a holdEstimate-length hold, but
+            // the delivered hold is the physical tap duration: floor it so a quick tap
+            // cannot release before a hold orb (blue/gravity) is even reached
+            if (!isDown && state.orbHoldFloorTicks > 0 && state.queuedInputs.back().isDown) {
+                delayTicks = std::max(delayTicks, afterTicks + state.orbHoldFloorTicks);
+            }
             // never land on the same tick as the queued input before it: back-to-back
             // deliver in one update would collapse a press+release into a zero-length tap
             if (delayTicks <= afterTicks) {
@@ -13871,6 +13881,18 @@ finally {
             }
             bool isDashing = player1->m_isDashing || (player2 && player2->m_isDashing);
             if (!hasSecondWave && !isDown && !hasRobot && !isDashing && !hasShip) {
+                if (state.orbHoldFloorTicks > 0 && state.orbPressDeliveredTick >= 0) {
+                    int floorDelayTicks = state.orbHoldFloorTicks - (currentTick - state.orbPressDeliveredTick);
+                    if (floorDelayTicks > 0) {
+                        int shiftDelayTicks = state.releaseShiftTicks > 0 ? state.releaseShiftTicks - earlyTicks : 0;
+                        state.inputShiftTicks = state.releaseShiftTicks;
+                        state.releaseShiftTicks = 0;
+                        queueInput(std::max(shiftDelayTicks, floorDelayTicks), false);
+                        return true;
+                    }
+                    state.orbHoldFloorTicks = -1;
+                    state.orbPressDeliveredTick = -1;
+                }
                 if (state.releaseShiftTicks > 0) {
                     state.inputShiftTicks = state.releaseShiftTicks;
                     state.releaseShiftTicks = 0;
@@ -13914,6 +13936,8 @@ finally {
                 state.inputShiftTicks = candidateDelay;
                 state.lastOrbDelayTicks = candidateDelay;
                 queueInput(candidateDelay - earlyTicks, isDown);
+                state.orbHoldFloorTicks = releaseAfterTicks > 0 ? releaseAfterTicks : -1;
+                state.orbPressDeliveredTick = -1;
                 if (state.ghostPreviewEnabled) {
                     recordGhostPreview(playLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, releaseAfterTicks);
                 }
@@ -14140,6 +14164,13 @@ finally {
             bool isDown = state.queuedInputs.front().isDown;
             state.queuedInputs.pop_front();
             state.releaseShiftTicks = isDown ? state.inputShiftTicks : 0;
+            if (isDown && state.orbHoldFloorTicks > 0) {
+                state.orbPressDeliveredTick = currentTick;
+            }
+            else if (!isDown && state.orbHoldFloorTicks > 0) {
+                state.orbHoldFloorTicks = -1;
+                state.orbPressDeliveredTick = -1;
+            }
             if (isDown != state.hasAppliedInput) {
                 sendButton(gameLayer, isDown);
             }
