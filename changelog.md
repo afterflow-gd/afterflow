@@ -1,3 +1,7 @@
+# v2.3.10
+- **Disabling ghost preview now actually disables it.** Recording was gated by the setting, but advancing was not: a previously recorded preview ghost kept replaying indefinitely, and the setting had no change listener, so toggling it off in settings left the cached state stale until the next level load. The preview now drops its ghosts immediately when disabled, both in the per-frame advance and via a live setting listener.
+- Bumped version to `2.3.10`.
+
 # v2.3.9
 - **Pause menu button no longer vanishes after a split-second flash (mobile).** The delayed re-anchor in `PauseLayer::customSetup` used the button layer's content size (the full screen) as the icon size and called `setPosition` on the whole full-screen layer, throwing the icon hundreds of pixels off-screen 0.02s after it was placed correctly. It now uses the real icon size and `settleAt` (moves only the icon, keeps dragged positions, clamps to the safe area). Shadow mode was not the cause.
 - Bumped version to `2.3.9`.
