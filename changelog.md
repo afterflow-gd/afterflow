@@ -1,3 +1,7 @@
+# v2.3.5
+- **Windows + Mega Hack: no more crash on level entry.** Creating the buffer ghosts inside `PlayLayer::init` ran Mega Hack's `PlayerObject::setupStreak` hook on them while its per-level state was still uninitialized (write to `0x1B8`). Ghost creation is now deferred to the first `PlayLayer::update`, after the whole init hook chain has returned, and the `setupStreak`/`addAllParticles`/`updateSwingFire` suppression hooks now run at outermost priority so other mods' handlers never execute on ghosts at all.
+- Bumped version to `2.3.5`.
+
 # v2.3.4
 - **Android: no more null deref entering a level.** `PlayerObject::setPosition` unconditionally dereferences the icon/vehicle/bird/robot/spider sprites, but a ghost created during `PlayLayer::init` on Android can have null art fields (icon kit/textures not ready yet), so ghost creation crashed the game on level entry. Ghost creation and state copies now use the plain `CCNode` setters until the art exists, forcing `updatePlayerArt` once to create it; physics is unaffected (it reads the copied `m_position` member, not the override's sprite propagation). preview placement uses the same guarded setter.
 - Bumped version to `2.3.4`.

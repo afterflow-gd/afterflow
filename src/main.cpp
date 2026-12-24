@@ -584,6 +584,11 @@ namespace {
         // twice per quit and the second fire can land after a fast re-enter
         // built the next level's ghosts, so drops are keyed to their owner
         PlayLayer* ghostOwner = nullptr;
+        // ghost creation is deferred from PlayLayer::init to the first update:
+        // creating PlayerObjects inside the init hook chain runs other mods'
+        // init-time PlayerObject hooks on half-initialized state (Mega Hack's
+        // setupStreak handler crashed level entry this way)
+        bool ghostsPendingCreate = false;
         unsigned ghostLayerBaseIndex = 0;
         bool performanceMode = false;
         double userBudgetMilliseconds = 6.0;
@@ -11846,6 +11851,7 @@ finally {
         if (owner && state.ghostOwner && owner != state.ghostOwner) {
             return;
         }
+        state.ghostsPendingCreate = false;
         GhostTeardownGuard teardownGuard;
         dropPreviewGhosts(detachFromParent);
         // null the slots before teardown so a re-entrant reset hook cannot
@@ -11989,6 +11995,26 @@ finally {
         ghostPlayer->stopAllActions();
         state.ghostRenderLayer->addChild(ghostPlayer);
         return ghostPlayer;
+    }
+
+    // builds the ghost pair into state; on failure the partial ghosts are
+    // parked in the slots and dropped (releasing their manual retain rather
+    // than leaking a player per level) and buffering stays disabled
+    bool createGhostPair(PlayLayer* gameLayer) {
+        auto* ghost1 = makeGhost(gameLayer);
+        auto* ghost2 = makeGhost(gameLayer);
+        if (!ghost1 || !ghost2 || !state.ghostRenderLayer) {
+            state.ghostPlayer1 = ghost1;
+            state.ghostPlayer2 = ghost2;
+            dropGhosts();
+            log::warn("afterflow: could not create buffer players, buffering disabled for this level");
+            return false;
+        }
+        state.ghostPlayer1 = ghost1;
+        state.ghostPlayer2 = ghost2;
+        state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
+        state.ghostOwner = gameLayer;
+        return true;
     }
 
     // attempt resets must rebuild the ghosts the way level init does: copyState
@@ -14279,23 +14305,11 @@ class $modify(BufPlayLayer, PlayLayer) {
         dropGhosts();
         readSettings();
         applyStage();
-        auto* ghost1 = makeGhost(this);
-        auto* ghost2 = makeGhost(this);
-        if (!ghost1 || !ghost2 || !state.ghostRenderLayer) {
-            // the ghosts that did get created are only in these locals: park them in the slots
-            // so dropGhosts releases their manual retain instead of leaking a player per level
-            state.ghostPlayer1 = ghost1;
-            state.ghostPlayer2 = ghost2;
-            dropGhosts();
-            log::warn("afterflow: could not create buffer players, buffering disabled for this level");
-        }
-        else {
-            state.ghostPlayer1 = ghost1;
-            state.ghostPlayer2 = ghost2;
-            state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
-            state.ghostOwner = this;
-            say("buffer ready | {} | {} cycles", stageText(), stageKey());
-        }
+        // defer ghost creation to the first PlayLayer::update (see
+        // ghostsPendingCreate): by then the whole init hook chain has
+        // returned and other mods' per-level state exists
+        state.ghostOwner = this;
+        state.ghostsPendingCreate = true;
         checkForUpdates(false);
         state.hasRealInput = false;
         state.hasAppliedInput = false;
@@ -14307,6 +14321,16 @@ class $modify(BufPlayLayer, PlayLayer) {
         resetPending();
         scheduleAfterflowOverlay(this);
         return true;
+    }
+
+    void update(float deltaTime) {
+        if (state.ghostsPendingCreate && state.ghostOwner == this && !state.isSimulating) {
+            state.ghostsPendingCreate = false;
+            if (createGhostPair(this)) {
+                say("buffer ready | {} | {} cycles", stageText(), stageKey());
+            }
+        }
+        PlayLayer::update(deltaTime);
     }
 
     void onQuit() {
@@ -14332,19 +14356,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         // respawns poisons predictions until the level is re-entered. dropGhosts also
         // discards any leaked snapshots/sets without restoring into freed objects.
         dropGhosts();
-        auto* ghost1 = makeGhost(this);
-        auto* ghost2 = makeGhost(this);
-        if (!ghost1 || !ghost2 || !state.ghostRenderLayer) {
-            state.ghostPlayer1 = ghost1;
-            state.ghostPlayer2 = ghost2;
-            dropGhosts();
-        }
-        else {
-            state.ghostPlayer1 = ghost1;
-            state.ghostPlayer2 = ghost2;
-            state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
-            state.ghostOwner = this;
-        }
+        (void)createGhostPair(this);
         forgetPress();
         state.hasRealInput = false;
         state.hasAppliedInput = false;
@@ -14892,6 +14904,13 @@ class $modify(BufPlayerObject, PlayerObject) {
         (void)self.setHookPriority("PlayerObject::ringJump", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayerObject::playDeathEffect", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayerObject::playerDestroyed", MOD_HOOK_PRIORITY);
+        // ghost-suppression hooks must run before every other mod's handler:
+        // Mega Hack's setupStreak hook dereferences not-yet-initialized state
+        // when it runs on a ghost and crashed level entry (hook order at
+        // default priority let it run first)
+        (void)self.setHookPriority("PlayerObject::setupStreak", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::addAllParticles", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::updateSwingFire", MOD_HOOK_PRIORITY);
     }
 
     // NOTE: no constructor here. $modify classes are never instantiated (vanilla
