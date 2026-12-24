@@ -11975,6 +11975,23 @@ finally {
         g_forceVanillaEffects = false;
     }
 
+    // the qualified CCNode::setVisible(false) used since the Android fix
+    // bypasses PlayerObject::setVisible, which is what hides m_mainLayer and
+    // the icon/vehicle sprites - so freshly copied/updated sim ghosts left
+    // their art visible at the last simulated position (stray player icons
+    // floating in the level). hide the art fields directly instead.
+    void hideGhostArt(PlayerObject* ghostPlayer) {
+        if (!ghostPlayer) {
+            return;
+        }
+        if (ghostPlayer->m_mainLayer) ghostPlayer->m_mainLayer->setVisible(false);
+        if (ghostPlayer->m_iconSprite) ghostPlayer->m_iconSprite->setVisible(false);
+        if (ghostPlayer->m_vehicleSprite) ghostPlayer->m_vehicleSprite->setVisible(false);
+        if (ghostPlayer->m_birdVehicle) ghostPlayer->m_birdVehicle->setVisible(false);
+        if (ghostPlayer->m_robotSprite) ghostPlayer->m_robotSprite->setVisible(false);
+        if (ghostPlayer->m_spiderSprite) ghostPlayer->m_spiderSprite->setVisible(false);
+    }
+
     void setGhostPosition(PlayerObject* ghostPlayer, CCPoint const& position) {
         if (!ghostPlayer) {
             return;
@@ -12013,6 +12030,7 @@ finally {
         ghostPlayer->unscheduleUpdate();
         ghostPlayer->stopAllActions();
         ensureGhostTrails(ghostPlayer);
+        hideGhostArt(ghostPlayer);
         state.ghostRenderLayer->addChild(ghostPlayer);
         return ghostPlayer;
     }
@@ -12235,6 +12253,11 @@ finally {
         ghostPlayer->m_swingFireTop = ownSwingFireTop;
         ghostPlayer->m_dashRing = ownDashRing;
         ghostPlayer->m_robotFire = ownRobotFire;
+        // copyAttributes' mode toggles can re-show art via updatePlayerArt;
+        // sim ghosts must stay invisible (preview ghosts go visible on purpose)
+        if (ghostPlayer == state.ghostPlayer1 || ghostPlayer == state.ghostPlayer2) {
+            hideGhostArt(ghostPlayer);
+        }
         ghostPlayer->m_playEffects = false;
         ghostPlayer->setScale(realPlayer->getScale());
         ghostPlayer->setContentSize(realPlayer->getContentSize());
@@ -12625,6 +12648,10 @@ finally {
                 if (state.ghostPlayer2) {
                     state.ghostPlayer2->stopAllActions();
                 }
+                // sim ticks can re-show art (mode toggles during the sim);
+                // leave both ghosts' art hidden at their final positions
+                hideGhostArt(state.ghostPlayer1);
+                hideGhostArt(state.ghostPlayer2);
                 // effect nodes spawned into the ghost render layer during
                 // this sim (toggles, dash containers, trails) never schedule
                 // or self-clean there: sweep them out every sim instead of
