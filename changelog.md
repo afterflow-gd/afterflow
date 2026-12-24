@@ -1,3 +1,7 @@
+# v2.3.15
+- **Android level-entry/respawn crash actually fixed.** 2.3.14 deferred ghost creation, but creation still built ghosts with suppressed streak setup, so other mods' `PlayerObject::init` wrappers (QoLMod's LongerStreak) dereferenced null trail fields right after ghost creation — entry crashed a few frames in, and every death-respawn crashed the same way (pausing before the first ticks aged the deferral past the dangerous window, which is why that workaround helped). Ghost construction now runs vanilla streak setup so trails exist from the start, deferred creation only fires after the entry/respawn settles for a couple of update ticks, and creation is hard-blocked inside init/resetLevel chains (the player-update fallback could otherwise fire mid-reset while the real players were being rebuilt).
+- Bumped version to `2.3.15`.
+
 # v2.3.14
 - **Android level-entry crash fixed.** On Android, `PlayLayer::resetLevel` also runs inside `PlayLayer::init` (via `setupHasCompleted`), before the real players exist. Creating the simulation ghosts there crashed inside streak initialization (QoLMod's LongerStreak field access on the half-built streak) — every level entry died instantly. Ghost creation now defers to the next update tick on respawns too, exactly like level init already did, and refuses to create against a layer with no real player instead of crashing.
 - Bumped version to `2.3.14`.
