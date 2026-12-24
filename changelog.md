@@ -1,3 +1,7 @@
+# v2.3.14
+- **Android level-entry crash fixed.** On Android, `PlayLayer::resetLevel` also runs inside `PlayLayer::init` (via `setupHasCompleted`), before the real players exist. Creating the simulation ghosts there crashed inside streak initialization (QoLMod's LongerStreak field access on the half-built streak) — every level entry died instantly. Ghost creation now defers to the next update tick on respawns too, exactly like level init already did, and refuses to create against a layer with no real player instead of crashing.
+- Bumped version to `2.3.14`.
+
 # v2.3.13
 - **Jump -> orb arcs over gaps now buffer (the yellow-orb-in-the-gap case).** Orb alignment only probed ~12 ticks ahead and simulated a median-tap hold, so an orb reached at the end of a jump arc was invisible to the buffer — you ran off the edge and fell. Probing now scans up to 44 ticks, candidate searches hold until orb activation and then confirm with a realistic release shortly after the touch, and the delivered hold floors at that confirmed length. The ground-save search likewise retries a delay holding through a touched-but-unheld orb, and floors its delivery the same way. Also fixes a stale intended-orb pointer from failed alignments rejecting legitimate saves in verification.
 - Bumped version to `2.3.13`.

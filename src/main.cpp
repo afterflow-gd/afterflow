@@ -12014,6 +12014,12 @@ finally {
     }
 
     PlayerObject* makeGhost(PlayLayer* gameLayer) {
+        // PlayerObject::create dereferences the real players (streak setup);
+        // callers defer creation to update ticks, but never create against a
+        // layer whose players do not exist yet (fail disabled, never crash)
+        if (!gameLayer || !gameLayer->m_player1) {
+            return nullptr;
+        }
         if (!state.ghostRenderLayer) {
             state.ghostRenderLayer = CCLayer::create();
             if (!state.ghostRenderLayer) {
@@ -14504,8 +14510,13 @@ class $modify(BufPlayLayer, PlayLayer) {
         // reset the ghosts' own containers/effect nodes, so reusing them across
         // respawns poisons predictions until the level is re-entered. dropGhosts also
         // discards any leaked snapshots/sets without restoring into freed objects.
+        // Creation is deferred to the next update tick, like init: on Android
+        // resetLevel also runs inside PlayLayer::init (setupHasCompleted),
+        // before the real players exist, and creating PlayerObjects inside
+        // that hook chain crashed streak initialization on level entry.
         dropGhosts();
-        (void)createGhostPair(this);
+        state.ghostOwner = this;
+        state.ghostsPendingCreate = true;
         forgetPress();
         state.hasRealInput = false;
         state.hasAppliedInput = false;
