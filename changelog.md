@@ -1,3 +1,7 @@
+# v2.3.7
+- **Clicking no longer crashes the game.** Suppressing `setupStreak` on ghosts left the trail nodes (`m_regularTrail`/`m_shipStreak`/`m_waveTrail`) null, but `PlayerObject::setPosition` dereferences them unconditionally and `copyAttributes` virtual-calls `setPosition` on the ghost during every state copy — the first click read `[0x0]` inside `setPosition`. Ghosts now get their trail nodes created for real once at creation (and defensively at every state copy); teardown already nulls those fields before the nodes are freed.
+- Bumped version to `2.3.7`.
+
 # v2.3.6
 - Hardening after the Mega Hack level-entry crash: **all** ghost-suppressed effect hooks (`setupStreak`, particles, circles, rotations, streak fades, complete effect, …) now run at outermost priority, so no other mod's handler ever executes on a ghost. Also creates the deferred ghosts from `PlayerObject::update` as a fallback for layers that bypass `PlayLayer::update` (editor playtest).
 - Bumped version to `2.3.6`.
