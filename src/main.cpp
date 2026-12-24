@@ -613,6 +613,7 @@ namespace {
         int waveNextShiftTicks = 0;
 
         float tickLengthSeconds = TICK_DURATION;
+        int tickOutlierStreak = 0;
         int ticksSinceInput = 999;
         int rapidInputTicks = 0;
 
@@ -11835,6 +11836,7 @@ finally {
 
     void detachGhostParticleSiblings(PlayerObject* ghost);
     void nullGhostFieldsPointingAt(PlayerObject* ghostPlayer, CCNode* childNode);
+    void nullGhostFieldsInSubtree(PlayerObject* ghostPlayer, CCNode* root);
 
     void dropGhosts(bool detachFromParent = true, PlayLayer* owner = nullptr) {
         // PlayLayer::onExit fires twice per quit (transition start + cleanup)
@@ -11887,8 +11889,8 @@ finally {
                     }
                 }
                 for (auto* child : layerChildren) {
-                    nullGhostFieldsPointingAt(outgoingGhost1, child);
-                    nullGhostFieldsPointingAt(outgoingGhost2, child);
+                    nullGhostFieldsInSubtree(outgoingGhost1, child);
+                    nullGhostFieldsInSubtree(outgoingGhost2, child);
                 }
             }
             outgoingLayer->removeAllChildrenWithCleanup(true);
@@ -12000,6 +12002,29 @@ finally {
         if (static_cast<CCNode*>(ghostPlayer->m_spiderBatchNode) == childNode) ghostPlayer->m_spiderBatchNode = nullptr;
         if (ghostPlayer->m_particleSystems) {
             ghostPlayer->m_particleSystems->removeObject(childNode);
+        }
+    }
+
+    // null a ghost's fields/dict entries pointing at any node in a subtree:
+    // direct-children walks miss descendants (batch-node children, toggle
+    // containers), and a field left pointing at a freed descendant becomes a
+    // silent double-release inside the ghost destructor
+    void nullGhostFieldsInSubtree(PlayerObject* ghostPlayer, CCNode* root) {
+        if (!ghostPlayer || !root) {
+            return;
+        }
+        std::vector<CCNode*> stack { root };
+        while (!stack.empty()) {
+            auto* node = stack.back();
+            stack.pop_back();
+            nullGhostFieldsPointingAt(ghostPlayer, node);
+            if (auto* children = node->getChildren()) {
+                for (unsigned index = 0; index < children->count(); ++index) {
+                    if (auto* child = typeinfo_cast<CCNode*>(children->objectAtIndex(index))) {
+                        stack.push_back(child);
+                    }
+                }
+            }
         }
     }
 
@@ -12572,7 +12597,7 @@ finally {
             // the click budget used to be checked only between candidates, so one
             // long simulation in a dense level could stall the main thread for
             // seconds (freeze, then death from the late input); abort mid-sim instead
-            if ((currentTick & 63) == 0 && state.clickBudgetActive && clickMs() > state.budgetMilliseconds + 10.0) {
+            if ((currentTick & 7) == 0 && state.clickBudgetActive && clickMs() > state.budgetMilliseconds + 10.0) {
                 *simulationEnd = SimEnd::StopSearch;
                 break;
             }
@@ -12715,16 +12740,19 @@ finally {
     // Android twin) walks on the next frame, and walked-emptied nodes are safe.
     // (defined here; declared above dropGhosts)
     void detachGhostParticleSiblings(PlayerObject* ghost) {
-        if (!ghost || !ghost->m_particleSystems) {
+        if (!ghost) {
             return;
         }
-        // collect first: removeFromParentAndCleanup mutates the array we iterate
+        // collect first: removeFromParentAndCleanup mutates the array we iterate.
+        // a null dict must not skip the field nulling below: toggle-created
+        // nodes can sit in the fields with no dict entry at all
         std::vector<CCNode*> siblings;
-        auto* systems = ghost->m_particleSystems;
-        for (int index = static_cast<int>(systems->count()) - 1; index >= 0; --index) {
-            if (auto* node = typeinfo_cast<CCNode*>(systems->objectAtIndex(static_cast<unsigned>(index)))) {
-                if (node->getParent() && node->getParent() != ghost) {
-                    siblings.push_back(node);
+        if (auto* systems = ghost->m_particleSystems) {
+            for (int index = static_cast<int>(systems->count()) - 1; index >= 0; --index) {
+                if (auto* node = typeinfo_cast<CCNode*>(systems->objectAtIndex(static_cast<unsigned>(index)))) {
+                    if (node->getParent() && node->getParent() != ghost) {
+                        siblings.push_back(node);
+                    }
                 }
             }
         }
@@ -12795,6 +12823,7 @@ finally {
                     // too or every preview leaks a zombie subtree into the
                     // live layer for the rest of the session
                     if (auto* mainLayer = ghost->m_mainLayer) {
+                        nullGhostFieldsInSubtree(ghost, mainLayer);
                         if (mainLayer->getParent() && mainLayer->getParent() != ghost) {
                             mainLayer->removeFromParentAndCleanup(true);
                         }
@@ -12963,6 +12992,7 @@ finally {
             state.previewGhost2 = nullptr;
             detachGhostParticleSiblings(outgoing);
             if (auto* mainLayer = outgoing->m_mainLayer) {
+                nullGhostFieldsInSubtree(outgoing, mainLayer);
                 if (mainLayer->getParent() && mainLayer->getParent() != outgoing) {
                     mainLayer->removeFromParentAndCleanup(true);
                 }
@@ -14286,6 +14316,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         state.lastOrbDelayTicks = 0;
         state.tickDeltaX = 0.f;
         state.tickLengthSeconds = TICK_DURATION;
+        state.tickOutlierStreak = 0;
         PlayLayer::resetLevel();
     }
 
@@ -14304,6 +14335,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         state.lastOrbDelayTicks = 0;
         state.tickDeltaX = 0.f;
         state.tickLengthSeconds = TICK_DURATION;
+        state.tickOutlierStreak = 0;
         PlayLayer::resetLevelFromStart();
     }
 
@@ -14824,38 +14856,11 @@ class $modify(BufPlayerObject, PlayerObject) {
         (void)self.setHookPriority("PlayerObject::playerDestroyed", MOD_HOOK_PRIORITY);
     }
 
-    BufPlayerObject() {
-        // the ghost keeps its own collision logs and particle systems; copyState swaps
-        // those across copyAttributes. Only the effect-node pointers are nulled here so
-        // the ghost never inherits factory sprites that belong to the live player's scene.
-        if (!g_ghostUnderConstruction) {
-            return;
-        }
-        m_playerGroundParticles = nullptr;
-        m_trailingParticles = nullptr;
-        m_shipClickParticles = nullptr;
-        m_vehicleGroundParticles = nullptr;
-        m_ufoClickParticles = nullptr;
-        m_robotBurstParticles = nullptr;
-        m_dashParticles = nullptr;
-        m_swingBurstParticles1 = nullptr;
-        m_swingBurstParticles2 = nullptr;
-        m_landParticles0 = nullptr;
-        m_landParticles1 = nullptr;
-        m_dashFireSprite = nullptr;
-        m_dashSpritesContainer = nullptr;
-        m_regularTrail = nullptr;
-        m_shipStreak = nullptr;
-        m_waveTrail = nullptr;
-        m_ghostTrail = nullptr;
-        m_swingFireMiddle = nullptr;
-        m_swingFireBottom = nullptr;
-        m_swingFireTop = nullptr;
-        m_dashRing = nullptr;
-        m_robotFire = nullptr;
-        m_robotBatchNode = nullptr;
-        m_spiderBatchNode = nullptr;
-    }
+    // NOTE: no constructor here. $modify classes are never instantiated (vanilla
+    // allocates the real PlayerObject), so a BufPlayerObject() body would be dead
+    // code that never runs. The effect pointers a ghost is created with are its
+    // own (fresh from PlayerObject::create, never aliased from the real player);
+    // teardown nulls them via detachGhostParticleSiblings instead.
 
     void update(float deltaTime) {
         if (state.isSimulating) {
@@ -14885,13 +14890,24 @@ class $modify(BufPlayerObject, PlayerObject) {
             }
             if (deltaTime > 0.f && std::isfinite(deltaTime)) {
                 // a hitch frame (death, tab-out, freeze) must not replace the tick
-                // average outright: scaling all later searches by it corrupts them
+                // average outright: scaling all later searches by it corrupts them.
+                // but a sustained different dt (update reached once per frame or at
+                // a different TPS than the 240Hz default) must be adopted after a
+                // streak, or the average sits at the default forever and every
+                // queued delay lands scaled by the wrong factor (orb timing badly
+                // off at any non-default tick rate)
                 float average = state.tickLengthSeconds;
                 if (average > 0.f && std::abs(deltaTime - average) < average * 0.3f) {
                     state.tickLengthSeconds = average * 0.9f + deltaTime * 0.1f;
+                    state.tickOutlierStreak = 0;
                 }
                 else if (average <= 0.f || !std::isfinite(average)) {
                     state.tickLengthSeconds = deltaTime;
+                    state.tickOutlierStreak = 0;
+                }
+                else if (++state.tickOutlierStreak >= 30) {
+                    state.tickLengthSeconds = deltaTime;
+                    state.tickOutlierStreak = 0;
                 }
             }
             if (gameLayer && !gameLayer->m_isPaused) {
