@@ -11796,25 +11796,43 @@ finally {
         }
     }
 
+    void detachGhostParticleSiblings(PlayerObject* ghost);
+
     void dropGhosts(bool detachFromParent = true) {
         dropPreviewGhosts(detachFromParent);
-        for (auto** ghostSlot : { &state.ghostPlayer1, &state.ghostPlayer2 }) {
-            if (*ghostSlot) {
-                (*ghostSlot)->stopAllActions();
-                if (detachFromParent && (*ghostSlot)->getParent()) {
-                    (*ghostSlot)->removeFromParentAndCleanup(true);
+        // null the slots before teardown so a re-entrant reset hook cannot
+        // double-release; their spawned siblings are detached first (see
+        // detachGhostParticleSiblings) and the render layer below then drops
+        // whatever effect nodes remain before the ghosts are released
+        PlayerObject* outgoingGhost1 = state.ghostPlayer1;
+        PlayerObject* outgoingGhost2 = state.ghostPlayer2;
+        state.ghostPlayer1 = nullptr;
+        state.ghostPlayer2 = nullptr;
+        for (auto* ghost : { outgoingGhost1, outgoingGhost2 }) {
+            if (ghost) {
+                ghost->stopAllActions();
+                if (detachFromParent) {
+                    detachGhostParticleSiblings(ghost);
+                    if (ghost->getParent()) {
+                        ghost->removeFromParentAndCleanup(true);
+                    }
                 }
                 else {
-                    (*ghostSlot)->setVisible(false);
+                    ghost->setVisible(false);
                 }
-                (*ghostSlot)->release();
-                *ghostSlot = nullptr;
             }
         }
         if (state.ghostRenderLayer) {
             if (detachFromParent) {
                 state.ghostRenderLayer->removeAllChildrenWithCleanup(true);
             }
+        }
+        for (auto* ghost : { outgoingGhost1, outgoingGhost2 }) {
+            if (ghost) {
+                ghost->release();
+            }
+        }
+        if (state.ghostRenderLayer) {
             state.ghostRenderLayer->release();
             state.ghostRenderLayer = nullptr;
         }
@@ -11966,6 +11984,7 @@ finally {
         // player: checkGhost() clears the logs through the ghost every simulated tick, and
         // the ghost's destructor would release the real player's nodes again at teardown.
         // keep the ghost's own objects across the copy
+        // the member may be null on a failed create: never retain-null
         auto* ownLogTop = ghostPlayer->m_collisionLogTop;
         auto* ownLogBottom = ghostPlayer->m_collisionLogBottom;
         auto* ownLogLeft = ghostPlayer->m_collisionLogLeft;
@@ -11992,6 +12011,14 @@ finally {
         auto* ownSwingFireBottom = ghostPlayer->m_swingFireBottom;
         auto* ownSwingFireTop = ghostPlayer->m_swingFireTop;
         auto* ownDashRing = ghostPlayer->m_dashRing;
+        // copyAttributes is a shallow struct copy: every pointer field below is the real
+        // player's to own. Re-retain the ghost's own retain-owned members it does not
+        // already own before the copy reaches into them.
+        ghostPlayer->m_collisionLogTop->retain();
+        ghostPlayer->m_collisionLogBottom->retain();
+        ghostPlayer->m_collisionLogLeft->retain();
+        ghostPlayer->m_collisionLogRight->retain();
+        ghostPlayer->m_particleSystems->retain();
         ghostPlayer->copyAttributes(realPlayer);
         ghostPlayer->m_collisionLogTop = ownLogTop;
         ghostPlayer->m_collisionLogBottom = ownLogBottom;
@@ -12577,31 +12604,76 @@ finally {
         return simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, stopAtTick, simulationEnd);
     }
 
+    // Effect nodes a ghost spawned live as siblings under the game layer, not
+    // inside it. They stay in the ghost's m_particleSystems, so the destructor
+    // releases them; detaching first means the layer never draws freed children.
+    // Null the device pointers the vanilla destructor derefs BEFORE the detach:
+    // an emptied particle dict is what PlayerObject::resetCollisionLog (and its
+    // Android twin) walks on the next frame, and walked-emptied nodes are safe.
+    // (defined here; declared above dropGhosts)
+    void detachGhostParticleSiblings(PlayerObject* ghost) {
+        if (!ghost || !ghost->m_particleSystems) {
+            return;
+        }
+        // collect first: removeFromParentAndCleanup mutates the array we iterate
+        std::vector<CCNode*> siblings;
+        auto* systems = ghost->m_particleSystems;
+        for (int index = static_cast<int>(systems->count()) - 1; index >= 0; --index) {
+            if (auto* node = typeinfo_cast<CCNode*>(systems->objectAtIndex(static_cast<unsigned>(index)))) {
+                if (node->getParent() && node->getParent() != ghost) {
+                    siblings.push_back(node);
+                }
+            }
+        }
+        if (siblings.empty()) {
+            return;
+        }
+        ghost->m_playerGroundParticles = nullptr;
+        ghost->m_trailingParticles = nullptr;
+        ghost->m_shipClickParticles = nullptr;
+        ghost->m_vehicleGroundParticles = nullptr;
+        ghost->m_ufoClickParticles = nullptr;
+        ghost->m_robotBurstParticles = nullptr;
+        ghost->m_dashParticles = nullptr;
+        ghost->m_swingBurstParticles1 = nullptr;
+        ghost->m_swingBurstParticles2 = nullptr;
+        ghost->m_landParticles0 = nullptr;
+        ghost->m_landParticles1 = nullptr;
+        ghost->m_dashFireSprite = nullptr;
+        ghost->m_dashSpritesContainer = nullptr;
+        ghost->m_regularTrail = nullptr;
+        ghost->m_shipStreak = nullptr;
+        ghost->m_waveTrail = nullptr;
+        ghost->m_ghostTrail = nullptr;
+        ghost->m_swingFireMiddle = nullptr;
+        ghost->m_swingFireBottom = nullptr;
+        ghost->m_swingFireTop = nullptr;
+        ghost->m_dashRing = nullptr;
+        for (auto* node : siblings) {
+            node->removeFromParentAndCleanup(true);
+        }
+    }
+
     void dropPreviewGhosts(bool detachFromParent) {
-        for (auto** ghostSlot : { &state.previewGhost1, &state.previewGhost2 }) {
-            if (*ghostSlot) {
-                (*ghostSlot)->stopAllActions();
-                if (detachFromParent && (*ghostSlot)->m_particleSystems) {
-                    // effect nodes the ghost spawned live as siblings under the game
-                    // layer, not inside it: detach them before the ghost destructor
-                    // releases them, or the layer keeps drawing freed children
-                    auto* systems = (*ghostSlot)->m_particleSystems;
-                    for (int index = static_cast<int>(systems->count()) - 1; index >= 0; --index) {
-                        if (auto* node = typeinfo_cast<CCNode*>(systems->objectAtIndex(static_cast<unsigned>(index)))) {
-                            if (node->getParent() && node->getParent() != *ghostSlot) {
-                                node->removeFromParentAndCleanup(true);
-                            }
-                        }
-                    }
+        // null the slots BEFORE any teardown: a vanilla destructor hook that
+        // re-enters here must not double-release the same ghost
+        PlayerObject* outgoing1 = state.previewGhost1;
+        PlayerObject* outgoing2 = state.previewGhost2;
+        state.previewGhost1 = nullptr;
+        state.previewGhost2 = nullptr;
+        for (auto* ghost : { outgoing1, outgoing2 }) {
+            if (ghost) {
+                ghost->stopAllActions();
+                if (detachFromParent) {
+                    detachGhostParticleSiblings(ghost);
                 }
                 if (!detachFromParent) {
-                    (*ghostSlot)->setVisible(false);
+                    ghost->setVisible(false);
                 }
-                else if ((*ghostSlot)->getParent()) {
-                    (*ghostSlot)->removeFromParentAndCleanup(true);
+                else if (ghost->getParent()) {
+                    ghost->removeFromParentAndCleanup(true);
                 }
-                (*ghostSlot)->release();
-                *ghostSlot = nullptr;
+                ghost->release();
             }
         }
         state.previewTrail.clear();
@@ -12734,10 +12806,17 @@ finally {
             state.previewActive = false;
             return;
         }
+        // the trail may have been cleared by a reset hook the toggles above re-entered
+        if (state.previewTrail.empty() || !state.previewGhost1) {
+            dropPreviewGhosts();
+            return;
+        }
         if (!state.previewTrail.back().hasSecond && state.previewGhost2) {
-            state.previewGhost2->removeFromParentAndCleanup(true);
-            state.previewGhost2->release();
+            auto* outgoing = state.previewGhost2;
             state.previewGhost2 = nullptr;
+            detachGhostParticleSiblings(outgoing);
+            outgoing->removeFromParentAndCleanup(true);
+            outgoing->release();
         }
         if (state.previewTrail.back().hasSecond && isDual && player2 && !state.previewGhost2) {
             makePreviewGhost(gameLayer, player2, &state.previewGhost2, ccc3(255, 170, 80));
@@ -14675,7 +14754,10 @@ class $modify(BufPlayerObject, PlayerObject) {
     // hooked; it only clears the ghost's own copied pending pointer, which is safe
 
     bool ghostEffect() {
-        return state.isSimulating && isGhost(this);
+        // preview ghosts run outside isSimulating too (they replay a recorded
+        // path, not a search): their unsuppressed effect spawns are what put
+        // orphaned nodes into the ghost's m_particleSystems in the first place
+        return (state.isSimulating || isGhost(this)) && isGhost(this);
     }
 
     void spawnCircle() {
