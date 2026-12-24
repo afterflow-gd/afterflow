@@ -724,7 +724,7 @@ namespace {
         int inputTickIndex = 0;
         std::vector<ProbeOrb> probeOrbCandidates;
         bool isProbing = false;
-        bool ghostPreviewEnabled = true;
+        bool ghostPreviewEnabled = false;
         float ghostPreviewSpeed = 0.25f;
         int lastOrbDelayTicks = 0;
         struct PreviewFrame {
