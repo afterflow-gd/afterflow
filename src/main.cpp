@@ -580,6 +580,10 @@ namespace {
         PlayerObject* ghostPlayer1 = nullptr;
         PlayerObject* ghostPlayer2 = nullptr;
         CCLayer* ghostRenderLayer = nullptr;
+        // the PlayLayer that owns the current ghosts: PlayLayer::onExit fires
+        // twice per quit and the second fire can land after a fast re-enter
+        // built the next level's ghosts, so drops are keyed to their owner
+        PlayLayer* ghostOwner = nullptr;
         unsigned ghostLayerBaseIndex = 0;
         bool performanceMode = false;
         double userBudgetMilliseconds = 6.0;
@@ -772,6 +776,14 @@ namespace {
     // true only while PlayerObject::create is building one of our simulation ghosts,
     // so the constructor can drop effect-node pointers inherited from the live player
     bool g_ghostUnderConstruction = false;
+    // >0 while ghost teardown runs: the slots are already null by then, so
+    // effect hooks cannot match the outgoing ghosts by slot any more and must
+    // stay suppressed for the whole synchronous teardown window instead
+    int g_ghostTeardownDepth = 0;
+    struct GhostTeardownGuard {
+        GhostTeardownGuard() { ++g_ghostTeardownDepth; }
+        ~GhostTeardownGuard() { --g_ghostTeardownDepth; }
+    };
     // The scene of the last scene event. Walking a scene's child array is only safe while
     // the scene is alive, and a scene event is the one moment where we know that it is.
     CCScene* g_currentScene = nullptr;
@@ -2915,20 +2927,30 @@ finally {
     void checkUpdateTag(bool isLoud, std::string const& installedVersion, std::string const& latestVersion) {
         async::spawn(
             web::WebRequest().get(tagUrlFor(latestVersion, false)),
+            // every UI touch and say() below is queued to the main thread: this
+            // callback runs on a web worker, and creating popup nodes (or
+            // reading/modifying UI state) off the main thread races the render
+            // loop - the silent menu death signature
             [isLoud, installedVersion, latestVersion](web::WebResponse plainResponse) {
                 if (tagPageExists(plainResponse)) {
-                    announceUpdate(isLoud, installedVersion, latestVersion);
+                    geode::queueInMainThread([isLoud, installedVersion, latestVersion] {
+                        announceUpdate(isLoud, installedVersion, latestVersion);
+                    });
                     return;
                 }
                 async::spawn(
                     web::WebRequest().get(tagUrlFor(latestVersion, true)),
                     [isLoud, installedVersion, latestVersion](web::WebResponse prefixedResponse) {
                         if (tagPageExists(prefixedResponse)) {
-                            announceUpdate(isLoud, installedVersion, latestVersion);
+                            geode::queueInMainThread([isLoud, installedVersion, latestVersion] {
+                                announceUpdate(isLoud, installedVersion, latestVersion);
+                            });
                             return;
                         }
                         if (isLoud) {
-                            say("version check: v{} is in version.txt but the tag is not pushed yet, not showing an update", latestVersion);
+                            geode::queueInMainThread([latestVersion] {
+                                say("version check: v{} is in version.txt but the tag is not pushed yet, not showing an update", latestVersion);
+                            });
                         }
                         log::info("afterflow update held back, no tag for v{} yet", latestVersion);
                     }
@@ -2950,10 +2972,16 @@ finally {
         auto installedVersion = cleanVersion(Mod::get()->getVersion().toVString());
         async::spawn(
             web::WebRequest().get(VERSION_URL),
+            // say() touches UI/settings state: this callback runs on a web
+            // worker, so every say() is queued to the main thread (the
+            // download callbacks below already do this)
             [isLoud, installedVersion](web::WebResponse webResponse) {
                 if (!webResponse.ok()) {
                     if (isLoud) {
-                        say("version check failed (http {}), installed v{}", webResponse.code(), installedVersion);
+                        int code = webResponse.code();
+                        geode::queueInMainThread([code, installedVersion] {
+                            say("version check failed (http {}), installed v{}", code, installedVersion);
+                        });
                     }
                     return;
                 }
@@ -2961,7 +2989,9 @@ finally {
                 auto responseBody = webResponse.string();
                 if (!responseBody.isOk()) {
                     if (isLoud) {
-                        say("version check failed: empty response");
+                        geode::queueInMainThread([] {
+                            say("version check failed: empty response");
+                        });
                     }
                     return;
                 }
@@ -2969,14 +2999,18 @@ finally {
                 auto latestVersion = cleanVersion(responseBody.unwrap());
                 if (latestVersion.empty()) {
                     if (isLoud) {
-                        say("version check failed: version.txt is empty");
+                        geode::queueInMainThread([] {
+                            say("version check failed: version.txt is empty");
+                        });
                     }
                     return;
                 }
 
                 if (!isNewerVersion(latestVersion, installedVersion)) {
                     if (isLoud) {
-                        say("version check: up to date (v{})", installedVersion);
+                        geode::queueInMainThread([installedVersion] {
+                            say("version check: up to date (v{})", installedVersion);
+                        });
                     }
                     return;
                 }
@@ -9452,7 +9486,10 @@ finally {
 
     void AfterflowOverlay::onEnter() {
         // a reused overlay must not keep stale panel/visibility state from the
-        // scene it was born in
+        // scene it was born in; re-register as the live overlay or the build
+        // guard cannot see us and a second overlay gets built into the scene
+        g_afterflowOverlay = this;
+        g_afterflowOverlayScene = CCScene::get();
         m_popupHidden = false;
         setVisible(true);
         if (desktopControlsActive()) {
@@ -11797,8 +11834,17 @@ finally {
     }
 
     void detachGhostParticleSiblings(PlayerObject* ghost);
+    void nullGhostFieldsPointingAt(PlayerObject* ghostPlayer, CCNode* childNode);
 
-    void dropGhosts(bool detachFromParent = true) {
+    void dropGhosts(bool detachFromParent = true, PlayLayer* owner = nullptr) {
+        // PlayLayer::onExit fires twice per quit (transition start + cleanup)
+        // and the second fire can land after a fast re-enter already built the
+        // next level's ghosts: a stale layer must never drop another layer's
+        // ghosts. init/resetLevel pass no owner (they own whatever is there).
+        if (owner && state.ghostOwner && owner != state.ghostOwner) {
+            return;
+        }
+        GhostTeardownGuard teardownGuard;
         dropPreviewGhosts(detachFromParent);
         // null the slots before teardown so a re-entrant reset hook cannot
         // double-release; their spawned siblings are detached first (see
@@ -11808,6 +11854,11 @@ finally {
         PlayerObject* outgoingGhost2 = state.ghostPlayer2;
         state.ghostPlayer1 = nullptr;
         state.ghostPlayer2 = nullptr;
+        // capture the render layer into a local now: the ghost destructors in
+        // the release loop below run hooks, and re-reading state after them
+        // could release a NEW layer built by a re-entrant remake path
+        auto* outgoingLayer = state.ghostRenderLayer;
+        state.ghostRenderLayer = nullptr;
         for (auto* ghost : { outgoingGhost1, outgoingGhost2 }) {
             if (ghost) {
                 ghost->stopAllActions();
@@ -11822,20 +11873,35 @@ finally {
                 }
             }
         }
-        if (state.ghostRenderLayer) {
-            if (detachFromParent) {
-                state.ghostRenderLayer->removeAllChildrenWithCleanup(true);
+        if (detachFromParent && outgoingLayer) {
+            // effect nodes that never entered m_particleSystems (spawned by
+            // vanilla toggles during a sim) are still layer children here, and
+            // the bulk removal below would free them while ghost fields point
+            // at them: null those links first, exactly like sweepGhostLayer
+            auto* children = outgoingLayer->getChildren();
+            if (children) {
+                std::vector<CCNode*> layerChildren;
+                for (unsigned index = 0; index < children->count(); ++index) {
+                    if (auto* node = typeinfo_cast<CCNode*>(children->objectAtIndex(index))) {
+                        layerChildren.push_back(node);
+                    }
+                }
+                for (auto* child : layerChildren) {
+                    nullGhostFieldsPointingAt(outgoingGhost1, child);
+                    nullGhostFieldsPointingAt(outgoingGhost2, child);
+                }
             }
+            outgoingLayer->removeAllChildrenWithCleanup(true);
         }
         for (auto* ghost : { outgoingGhost1, outgoingGhost2 }) {
             if (ghost) {
                 ghost->release();
             }
         }
-        if (state.ghostRenderLayer) {
-            state.ghostRenderLayer->release();
-            state.ghostRenderLayer = nullptr;
+        if (outgoingLayer) {
+            outgoingLayer->release();
         }
+        state.ghostOwner = nullptr;
         state.isSimulating = false;
         state.isInjecting = false;
         state.rapidInputTicks = 0;
@@ -11900,6 +11966,43 @@ finally {
 
 
 
+    // null one ghost's effect-node fields that point at a node about to be
+    // removed/freed, and unregister it from the ghost's particle dict: the
+    // ghost destructor (and vanilla resetCollisionLog) walks both, so a field
+    // left pointing at a freed node becomes a silent double-release death
+    void nullGhostFieldsPointingAt(PlayerObject* ghostPlayer, CCNode* childNode) {
+        if (!ghostPlayer || !childNode) {
+            return;
+        }
+        if (static_cast<CCNode*>(ghostPlayer->m_playerGroundParticles) == childNode) ghostPlayer->m_playerGroundParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_trailingParticles) == childNode) ghostPlayer->m_trailingParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_shipClickParticles) == childNode) ghostPlayer->m_shipClickParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_vehicleGroundParticles) == childNode) ghostPlayer->m_vehicleGroundParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_ufoClickParticles) == childNode) ghostPlayer->m_ufoClickParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_robotBurstParticles) == childNode) ghostPlayer->m_robotBurstParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_dashParticles) == childNode) ghostPlayer->m_dashParticles = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles1) == childNode) ghostPlayer->m_swingBurstParticles1 = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles2) == childNode) ghostPlayer->m_swingBurstParticles2 = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_landParticles0) == childNode) ghostPlayer->m_landParticles0 = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_landParticles1) == childNode) ghostPlayer->m_landParticles1 = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_dashFireSprite) == childNode) ghostPlayer->m_dashFireSprite = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_dashSpritesContainer) == childNode) ghostPlayer->m_dashSpritesContainer = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_regularTrail) == childNode) ghostPlayer->m_regularTrail = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_shipStreak) == childNode) ghostPlayer->m_shipStreak = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_waveTrail) == childNode) ghostPlayer->m_waveTrail = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_ghostTrail) == childNode) ghostPlayer->m_ghostTrail = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_swingFireMiddle) == childNode) ghostPlayer->m_swingFireMiddle = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_swingFireBottom) == childNode) ghostPlayer->m_swingFireBottom = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_swingFireTop) == childNode) ghostPlayer->m_swingFireTop = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_dashRing) == childNode) ghostPlayer->m_dashRing = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_robotFire) == childNode) ghostPlayer->m_robotFire = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_robotBatchNode) == childNode) ghostPlayer->m_robotBatchNode = nullptr;
+        if (static_cast<CCNode*>(ghostPlayer->m_spiderBatchNode) == childNode) ghostPlayer->m_spiderBatchNode = nullptr;
+        if (ghostPlayer->m_particleSystems) {
+            ghostPlayer->m_particleSystems->removeObject(childNode);
+        }
+    }
+
     void sweepGhostLayer() {
         if (!state.ghostRenderLayer) {
             return;
@@ -11918,33 +12021,7 @@ finally {
                 break;
             }
             for (auto* ghostPlayer : { state.ghostPlayer1, state.ghostPlayer2 }) {
-                if (!ghostPlayer) {
-                    continue;
-                }
-                if (static_cast<CCNode*>(ghostPlayer->m_playerGroundParticles) == childNode) ghostPlayer->m_playerGroundParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_trailingParticles) == childNode) ghostPlayer->m_trailingParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_shipClickParticles) == childNode) ghostPlayer->m_shipClickParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_vehicleGroundParticles) == childNode) ghostPlayer->m_vehicleGroundParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_ufoClickParticles) == childNode) ghostPlayer->m_ufoClickParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_robotBurstParticles) == childNode) ghostPlayer->m_robotBurstParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_dashParticles) == childNode) ghostPlayer->m_dashParticles = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles1) == childNode) ghostPlayer->m_swingBurstParticles1 = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_swingBurstParticles2) == childNode) ghostPlayer->m_swingBurstParticles2 = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_landParticles0) == childNode) ghostPlayer->m_landParticles0 = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_landParticles1) == childNode) ghostPlayer->m_landParticles1 = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_dashFireSprite) == childNode) ghostPlayer->m_dashFireSprite = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_dashSpritesContainer) == childNode) ghostPlayer->m_dashSpritesContainer = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_regularTrail) == childNode) ghostPlayer->m_regularTrail = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_shipStreak) == childNode) ghostPlayer->m_shipStreak = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_waveTrail) == childNode) ghostPlayer->m_waveTrail = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_ghostTrail) == childNode) ghostPlayer->m_ghostTrail = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_swingFireMiddle) == childNode) ghostPlayer->m_swingFireMiddle = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_swingFireBottom) == childNode) ghostPlayer->m_swingFireBottom = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_swingFireTop) == childNode) ghostPlayer->m_swingFireTop = nullptr;
-                if (static_cast<CCNode*>(ghostPlayer->m_dashRing) == childNode) ghostPlayer->m_dashRing = nullptr;
-                if (ghostPlayer->m_particleSystems) {
-                    ghostPlayer->m_particleSystems->removeObject(childNode);
-                }
+                nullGhostFieldsPointingAt(ghostPlayer, childNode);
             }
             state.ghostRenderLayer->removeChild(childNode, true);
             if (childArray->count() >= beforeCount) {
@@ -11979,12 +12056,13 @@ finally {
     void copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
         ghostPlayer->setVisible(false);
         ghostPlayer->resetTouchedRings(true);
-        // copyAttributes also copies the real player's collision-log dictionaries, its
-        // m_particleSystems array and every effect-node pointer. those belong to the real
-        // player: checkGhost() clears the logs through the ghost every simulated tick, and
-        // the ghost's destructor would release the real player's nodes again at teardown.
-        // keep the ghost's own objects across the copy
-        // the member may be null on a failed create: never retain-null
+        // keep the ghost's own retain-owned members across the copy: in
+        // 2.2091 copyAttributes copies no pointers at all, but the pending
+        // checkpoint is nulled further below regardless, and any pointer it
+        // ever did overwrite must never end up owned by the ghost - its
+        // destructor would release the real player's objects a second time.
+        // the member may be null on a failed
+        // create: never retain-null (and never deref it below)
         auto* ownLogTop = ghostPlayer->m_collisionLogTop;
         auto* ownLogBottom = ghostPlayer->m_collisionLogBottom;
         auto* ownLogLeft = ghostPlayer->m_collisionLogLeft;
@@ -12011,14 +12089,14 @@ finally {
         auto* ownSwingFireBottom = ghostPlayer->m_swingFireBottom;
         auto* ownSwingFireTop = ghostPlayer->m_swingFireTop;
         auto* ownDashRing = ghostPlayer->m_dashRing;
-        // copyAttributes is a shallow struct copy: every pointer field below is the real
-        // player's to own. Re-retain the ghost's own retain-owned members it does not
-        // already own before the copy reaches into them.
-        ghostPlayer->m_collisionLogTop->retain();
-        ghostPlayer->m_collisionLogBottom->retain();
-        ghostPlayer->m_collisionLogLeft->retain();
-        ghostPlayer->m_collisionLogRight->retain();
-        ghostPlayer->m_particleSystems->retain();
+        auto* ownRobotFire = ghostPlayer->m_robotFire;
+        // copyAttributes (2.2091) copies scalars, two points, mode toggles
+        // and a double (m_totalTime) - no pointers/containers at all, and it
+        // releases nothing it overwrites. The five retains that used to
+        // guard this copy therefore leaked five references per simulation
+        // (thousands over a long session); the save/restore above stays as
+        // a cheap guard for the pointer fields, and the m_touchingRings
+        // sync below is the mod's own (copyAttributes does not copy it).
         ghostPlayer->copyAttributes(realPlayer);
         ghostPlayer->m_collisionLogTop = ownLogTop;
         ghostPlayer->m_collisionLogBottom = ownLogBottom;
@@ -12046,6 +12124,7 @@ finally {
         ghostPlayer->m_swingFireBottom = ownSwingFireBottom;
         ghostPlayer->m_swingFireTop = ownSwingFireTop;
         ghostPlayer->m_dashRing = ownDashRing;
+        ghostPlayer->m_robotFire = ownRobotFire;
         ghostPlayer->m_playEffects = false;
         ghostPlayer->setScale(realPlayer->getScale());
         ghostPlayer->setContentSize(realPlayer->getContentSize());
@@ -12097,6 +12176,10 @@ finally {
                 ghostPlayer->m_touchingRings->addObject(ring);
             }
         }
+        // never alias the real player's pending checkpoint into a ghost, on
+        // either path: the full-state copy below also nulls it, but the early
+        // return must not leave the copyAttributes-aliased pointer in place
+        ghostPlayer->m_pendingCheckpoint = nullptr;
         if (!state.fullSimulationState) {
             return;
         }
@@ -12211,7 +12294,21 @@ finally {
 
         ghostPlayer->m_lastGroundObject = realPlayer->m_lastGroundObject;
         ghostPlayer->m_preLastGroundObject = realPlayer->m_preLastGroundObject;
-        ghostPlayer->m_maybeLastGroundObject = realPlayer->m_maybeLastGroundObject;
+        // ~PlayerObject releases m_maybeLastGroundObject, so the ghost must
+        // own a retain on whatever it points at: transfer the retain instead
+        // of borrowing the real player's ground object (an unretained borrow
+        // made every ghost destructor extra-release a live level object -
+        // heap corruption that surfaced frames later as the removeAllObjects
+        // AV / android scudo double-free)
+        if (ghostPlayer->m_maybeLastGroundObject != realPlayer->m_maybeLastGroundObject) {
+            if (auto* previous = ghostPlayer->m_maybeLastGroundObject) {
+                previous->release();
+            }
+            ghostPlayer->m_maybeLastGroundObject = realPlayer->m_maybeLastGroundObject;
+            if (auto* current = ghostPlayer->m_maybeLastGroundObject) {
+                current->retain();
+            }
+        }
         ghostPlayer->m_collidedObject = realPlayer->m_collidedObject;
         ghostPlayer->m_objectSnappedTo = realPlayer->m_objectSnappedTo;
         ghostPlayer->m_snapDistance = realPlayer->m_snapDistance;
@@ -12418,6 +12515,12 @@ finally {
                 if (state.ghostPlayer2) {
                     state.ghostPlayer2->stopAllActions();
                 }
+                // effect nodes spawned into the ghost render layer during
+                // this sim (toggles, dash containers, trails) never schedule
+                // or self-clean there: sweep them out every sim instead of
+                // letting the backlog grow until the periodic sweeps spend
+                // quadratic time on it (the long-session freeze)
+                sweepGhostLayer();
                 state.isSimulating = false;
             }
         } simGuard;
@@ -12625,9 +12728,9 @@ finally {
                 }
             }
         }
-        if (siblings.empty()) {
-            return;
-        }
+        // null the device fields first, even when no registered siblings were
+        // found: toggle-created nodes can sit in the fields without a dict
+        // entry, and the destructor would deref them after the layer frees them
         ghost->m_playerGroundParticles = nullptr;
         ghost->m_trailingParticles = nullptr;
         ghost->m_shipClickParticles = nullptr;
@@ -12649,23 +12752,53 @@ finally {
         ghost->m_swingFireBottom = nullptr;
         ghost->m_swingFireTop = nullptr;
         ghost->m_dashRing = nullptr;
+        ghost->m_robotFire = nullptr;
+        // the destructor releases the batch nodes too: null them here, while
+        // they are still alive, never after the layer frees their subtrees
+        ghost->m_robotBatchNode = nullptr;
+        ghost->m_spiderBatchNode = nullptr;
+        if (siblings.empty()) {
+            return;
+        }
         for (auto* node : siblings) {
             node->removeFromParentAndCleanup(true);
         }
     }
 
     void dropPreviewGhosts(bool detachFromParent) {
+        GhostTeardownGuard teardownGuard;
         // null the slots BEFORE any teardown: a vanilla destructor hook that
         // re-enters here must not double-release the same ghost
         PlayerObject* outgoing1 = state.previewGhost1;
         PlayerObject* outgoing2 = state.previewGhost2;
         state.previewGhost1 = nullptr;
         state.previewGhost2 = nullptr;
+        // clear the trail/state BEFORE releasing either ghost: a destructor
+        // hook that re-enters advanceGhostPreview during release() must see
+        // "no preview", not an active preview with null ghosts - otherwise it
+        // creates a ghost parented to a dying layer whose slot then dangles
+        // into the next level and is derefed freed at the next drop
+        state.previewTrail.clear();
+        state.previewActive = false;
+        state.previewClockTicks = 0.f;
+        state.previewPressTick = -1;
+        state.previewTintState = 0;
+        state.previewMode1 = -1;
+        state.previewMode2 = -1;
         for (auto* ghost : { outgoing1, outgoing2 }) {
             if (ghost) {
                 ghost->stopAllActions();
                 if (detachFromParent) {
                     detachGhostParticleSiblings(ghost);
+                    // the preview ghost's m_mainLayer (batch nodes and toggle
+                    // subtrees) is parented to the real game layer: detach it
+                    // too or every preview leaks a zombie subtree into the
+                    // live layer for the rest of the session
+                    if (auto* mainLayer = ghost->m_mainLayer) {
+                        if (mainLayer->getParent() && mainLayer->getParent() != ghost) {
+                            mainLayer->removeFromParentAndCleanup(true);
+                        }
+                    }
                 }
                 if (!detachFromParent) {
                     ghost->setVisible(false);
@@ -12676,13 +12809,6 @@ finally {
                 ghost->release();
             }
         }
-        state.previewTrail.clear();
-        state.previewActive = false;
-        state.previewClockTicks = 0.f;
-        state.previewPressTick = -1;
-        state.previewTintState = 0;
-        state.previewMode1 = -1;
-        state.previewMode2 = -1;
     }
 
     int previewModeOf(PlayerObject* player) {
@@ -12729,6 +12855,12 @@ finally {
                 break;
         }
         state.isSimulating = wasSimulating;
+        // a toggle hook may have re-entered a reset path and dropped (and
+        // freed) this ghost: the slot no longer pointing at it is the only
+        // safe liveness check left before dereferencing it
+        if (state.previewGhost1 != ghost && state.previewGhost2 != ghost) {
+            return;
+        }
         ghost->updatePlayerArt();
         ghost->unscheduleUpdate();
         ghost->stopAllActions();
@@ -12749,6 +12881,15 @@ finally {
             ghost->stopAllActions();
             gameLayer->addChild(ghost, 100000);
             *ghostSlot = ghost;
+        }
+        else {
+            // between previews the reused ghost accumulated effect siblings in
+            // the layer and its dict: detach and empty both so repeated
+            // previews cannot grow orphan nodes in the live layer all session
+            detachGhostParticleSiblings(*ghostSlot);
+            if ((*ghostSlot)->m_particleSystems) {
+                (*ghostSlot)->m_particleSystems->removeAllObjects();
+            }
         }
         copyState(*ghostSlot, realPlayer);
         (*ghostSlot)->unscheduleUpdate();
@@ -12811,15 +12952,34 @@ finally {
             dropPreviewGhosts();
             return;
         }
-        if (!state.previewTrail.back().hasSecond && state.previewGhost2) {
+        // capture hasSecond now: the ghost2 teardown below can re-enter a
+        // reset path that clears the trail, and back() on the empty trail
+        // afterwards would be UB (this exact site was missed by the earlier
+        // re-entrancy guards at the other back() reads)
+        bool const trailHasSecond = state.previewTrail.back().hasSecond;
+        if (!trailHasSecond && state.previewGhost2) {
+            GhostTeardownGuard teardownGuard;
             auto* outgoing = state.previewGhost2;
             state.previewGhost2 = nullptr;
             detachGhostParticleSiblings(outgoing);
+            if (auto* mainLayer = outgoing->m_mainLayer) {
+                if (mainLayer->getParent() && mainLayer->getParent() != outgoing) {
+                    mainLayer->removeFromParentAndCleanup(true);
+                }
+            }
             outgoing->removeFromParentAndCleanup(true);
             outgoing->release();
+            if (state.previewTrail.empty() || !state.previewGhost1) {
+                dropPreviewGhosts();
+                return;
+            }
         }
-        if (state.previewTrail.back().hasSecond && isDual && player2 && !state.previewGhost2) {
+        if (trailHasSecond && isDual && player2 && !state.previewGhost2) {
             makePreviewGhost(gameLayer, player2, &state.previewGhost2, ccc3(255, 170, 80));
+            if (state.previewTrail.empty() || !state.previewGhost1) {
+                dropPreviewGhosts();
+                return;
+            }
         }
         if (!std::isfinite(deltaTime) || deltaTime <= 0.f) {
             dropPreviewGhosts();
@@ -12836,7 +12996,9 @@ finally {
         size_t lastIndex = state.previewTrail.size() - 1;
         float clock = std::clamp(state.previewClockTicks, 0.f, static_cast<float>(lastIndex));
         if (clock >= static_cast<float>(lastIndex)) {
-            auto const& frame = state.previewTrail[lastIndex];
+            // a copy, not a reference: the setters below can re-enter hooks
+            // that replace the trail
+            auto const frame = state.previewTrail[lastIndex];
             state.previewGhost1->setPosition(frame.pos1);
             state.previewGhost1->setRotation(frame.rot1);
             if (state.previewGhost2 && frame.hasSecond) {
@@ -14063,6 +14225,7 @@ class $modify(BufPlayLayer, PlayLayer) {
             state.ghostPlayer1 = ghost1;
             state.ghostPlayer2 = ghost2;
             state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
+            state.ghostOwner = this;
             say("buffer ready | {} | {} cycles", stageText(), stageKey());
         }
         checkForUpdates(false);
@@ -14080,7 +14243,7 @@ class $modify(BufPlayLayer, PlayLayer) {
 
     void onQuit() {
         resetPending();
-        dropGhosts();
+        dropGhosts(true, this);
         PlayLayer::onQuit();
     }
 
@@ -14088,8 +14251,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         log::info("afterflow: PlayLayer onExit, dropping ghosts");
         // detach before releasing: release-only leaves ghosts parented to the dying
         // layer, and their destructors then run against a half-torn-down parent
-        // (fast escape-exit crashes); detaching destroys them here, layer alive
-        dropGhosts();
+        // (fast escape-exit crashes); detaching destroys them here, layer alive.
+        // keyed to this owner: the second (cleanup) onExit must not drop a
+        // fast-re-entered next level's ghosts - see dropGhosts
+        dropGhosts(true, this);
         PlayLayer::onExit();
     }
 
@@ -14110,6 +14275,7 @@ class $modify(BufPlayLayer, PlayLayer) {
             state.ghostPlayer1 = ghost1;
             state.ghostPlayer2 = ghost2;
             state.ghostLayerBaseIndex = state.ghostRenderLayer->getChildrenCount();
+            state.ghostOwner = this;
         }
         forgetPress();
         state.hasRealInput = false;
@@ -14124,10 +14290,20 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     void resetLevelFromStart() {
-        // practice-restart path: queued inputs and streak state must not survive it
+        // practice-restart path: queued inputs and streak state must not survive it.
+        // mirror resetLevel's non-ghost resets: a hold sample or applied-input
+        // flag spanning the restart would synthesize inputs for the wrong
+        // attempt (pauseGame/resume already forgetPress for the same reason)
         resetPending();
+        forgetPress();
+        state.hasRealInput = false;
+        state.hasAppliedInput = false;
+        state.wasAutoReleased = false;
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
+        state.lastOrbDelayTicks = 0;
+        state.tickDeltaX = 0.f;
+        state.tickLengthSeconds = TICK_DURATION;
         PlayLayer::resetLevelFromStart();
     }
 
@@ -14676,6 +14852,9 @@ class $modify(BufPlayerObject, PlayerObject) {
         m_swingFireBottom = nullptr;
         m_swingFireTop = nullptr;
         m_dashRing = nullptr;
+        m_robotFire = nullptr;
+        m_robotBatchNode = nullptr;
+        m_spiderBatchNode = nullptr;
     }
 
     void update(float deltaTime) {
@@ -14733,7 +14912,7 @@ class $modify(BufPlayerObject, PlayerObject) {
     // on the real level (and the pending pointer is copied from the real player), so
     // the ghost must never do either; the scalars are copied in copyState instead.
     void tryPlaceCheckpoint() {
-        if (state.isSimulating && isGhost(this)) {
+        if (isGhost(this)) {
             return;
         }
         PlayerObject::tryPlaceCheckpoint();
@@ -14744,7 +14923,7 @@ class $modify(BufPlayerObject, PlayerObject) {
     // checkpoint scalars still keep the ghost's logic reading real state on iOS
 #ifndef GEODE_IS_IOS
     void removePendingCheckpoint() {
-        if (state.isSimulating && isGhost(this)) {
+        if (isGhost(this)) {
             return;
         }
         PlayerObject::removePendingCheckpoint();
@@ -14756,8 +14935,29 @@ class $modify(BufPlayerObject, PlayerObject) {
     bool ghostEffect() {
         // preview ghosts run outside isSimulating too (they replay a recorded
         // path, not a search): their unsuppressed effect spawns are what put
-        // orphaned nodes into the ghost's m_particleSystems in the first place
-        return (state.isSimulating || isGhost(this)) && isGhost(this);
+        // orphaned nodes into the ghost's m_particleSystems in the first place.
+        // the teardown/construction windows have no slot to match against (the
+        // slots are nulled before teardown, assigned after construction), so
+        // suppress there too instead of spawning into a dying layer
+        return isGhost(this) || g_ghostTeardownDepth > 0 || g_ghostUnderConstruction;
+    }
+
+    // vanilla spawn creators reachable from ghost update/toggles that were
+    // not in the suppressed list: each left orphan effect nodes in the ghost
+    // layer (or, for preview ghosts, in the real layer) per simulation
+    void addAllParticles() {
+        if (!ghostEffect()) PlayerObject::addAllParticles();
+    }
+
+    // (playBurstEffect/spawnCircle2/placeStreakPoint/updateStreaks/
+    // playingEndEffect are inline in the bindings and cannot be hooked;
+    // their nodes are covered by the per-sim sweep and teardown nulling)
+    void setupStreak() {
+        if (!ghostEffect()) PlayerObject::setupStreak();
+    }
+
+    void updateSwingFire() {
+        if (!ghostEffect()) PlayerObject::updateSwingFire();
     }
 
     void spawnCircle() {
