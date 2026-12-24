@@ -1,3 +1,7 @@
+# v2.3.13
+- **Jump -> orb arcs over gaps now buffer (the yellow-orb-in-the-gap case).** Orb alignment only probed ~12 ticks ahead and simulated a median-tap hold, so an orb reached at the end of a jump arc was invisible to the buffer — you ran off the edge and fell. Probing now scans up to 44 ticks, candidate searches hold until orb activation and then confirm with a realistic release shortly after the touch, and the delivered hold floors at that confirmed length. The ground-save search likewise retries a delay holding through a touched-but-unheld orb, and floors its delivery the same way. Also fixes a stale intended-orb pointer from failed alignments rejecting legitimate saves in verification.
+- Bumped version to `2.3.13`.
+
 # v2.3.12
 - **A ground click near a gap with an orb no longer loses your jump.** If an orb was touching the player at click time (e.g. an orb in a gap at the edge), orb alignment could delay the press past leaving the ground; if the orb was then missed, the jump was swallowed entirely. Grounded clicks (with ground-align off) now only accept an aligned press that still fires while grounded in simulation; otherwise the normal jump path runs.
 - Bumped version to `2.3.12`.
