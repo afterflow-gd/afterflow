@@ -13068,6 +13068,15 @@ finally {
     }
 
     void advanceGhostPreview(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, float deltaTime) {
+        // disabled means disabled: with the preview off, drop any recorded
+        // ghost immediately instead of replaying the last trail forever
+        // (recording was gated, advancing was not)
+        if (!state.ghostPreviewEnabled) {
+            if (state.previewActive || state.previewGhost1 || state.previewGhost2) {
+                dropPreviewGhosts();
+            }
+            return;
+        }
         if (!state.previewActive && (state.previewGhost1 || state.previewGhost2)) {
             dropPreviewGhosts();
         }
@@ -14184,6 +14193,15 @@ $on_mod(Loaded) {
         attachAfterflowOverlay(scene);
     });
     (void)sceneListener;
+    // ghost-preview had no listener: toggling it in settings left the cached
+    // state stale until the next readSettings, so the ghost kept recording
+    // and replaying after the player turned it off
+    static auto ghostPreviewListener = listenForSettingChanges<bool>("ghost-preview", [](bool enabled) {
+        state.ghostPreviewEnabled = enabled;
+        if (!enabled) {
+            dropPreviewGhosts();
+        }
+    });
     listenForSettingChanges<bool>("terminal-enabled", [](bool enabled) {
         writeTerminalFlags();
         if (!enabled) {
