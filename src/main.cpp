@@ -589,6 +589,11 @@ namespace {
         // init-time PlayerObject hooks on half-initialized state (Mega Hack's
         // setupStreak handler crashed level entry this way)
         bool ghostsPendingCreate = false;
+        // update ticks since creation was deferred: ghosts are only built after
+        // the level/respawn has settled for a couple of frames (creating on the
+        // very first update still landed inside other mods' entry/respawn
+        // hook chains on Android and crashed there)
+        int ghostsPendingAge = 0;
         unsigned ghostLayerBaseIndex = 0;
         bool performanceMode = false;
         double userBudgetMilliseconds = 6.0;
@@ -793,6 +798,14 @@ namespace {
     // effect hooks cannot match the outgoing ghosts by slot any more and must
     // stay suppressed for the whole synchronous teardown window instead
     int g_ghostTeardownDepth = 0;
+    // >0 while PlayLayer::init/resetLevel bodies run: deferred ghost creation
+    // must never fire inside those chains (the PlayerObject::update fallback
+    // otherwise creates ghosts mid-reset, before the real players settle)
+    int g_ghostCreateGuardDepth = 0;
+    struct GhostCreateGuard {
+        GhostCreateGuard() { ++g_ghostCreateGuardDepth; }
+        ~GhostCreateGuard() { --g_ghostCreateGuardDepth; }
+    };
     struct GhostTeardownGuard {
         GhostTeardownGuard() { ++g_ghostTeardownDepth; }
         ~GhostTeardownGuard() { --g_ghostTeardownDepth; }
@@ -11862,6 +11875,7 @@ finally {
             return;
         }
         state.ghostsPendingCreate = false;
+        state.ghostsPendingAge = 0;
         GhostTeardownGuard teardownGuard;
         dropPreviewGhosts(detachFromParent);
         // null the slots before teardown so a re-entrant reset hook cannot
@@ -12016,8 +12030,9 @@ finally {
     PlayerObject* makeGhost(PlayLayer* gameLayer) {
         // PlayerObject::create dereferences the real players (streak setup);
         // callers defer creation to update ticks, but never create against a
-        // layer whose players do not exist yet (fail disabled, never crash)
-        if (!gameLayer || !gameLayer->m_player1) {
+        // layer whose players do not exist yet, and never from inside an
+        // init/resetLevel chain (fail disabled, never crash)
+        if (!gameLayer || !gameLayer->m_player1 || g_ghostCreateGuardDepth > 0) {
             return nullptr;
         }
         if (!state.ghostRenderLayer) {
@@ -14453,6 +14468,7 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     bool init(GJGameLevel* gameLevel, bool dontCreateObjects) {
+        GhostCreateGuard createGuard;
         if (!PlayLayer::init(gameLevel, dontCreateObjects)) {
             return false;
         }
@@ -14465,6 +14481,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         // returned and other mods' per-level state exists
         state.ghostOwner = this;
         state.ghostsPendingCreate = true;
+        state.ghostsPendingAge = 0;
         checkForUpdates(false);
         state.hasRealInput = false;
         state.hasAppliedInput = false;
@@ -14479,10 +14496,15 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     void update(float deltaTime) {
-        if (state.ghostsPendingCreate && state.ghostOwner == this && !state.isSimulating) {
-            state.ghostsPendingCreate = false;
-            if (createGhostPair(this)) {
-                say("buffer ready | {} | {} cycles", stageText(), stageKey());
+        // age the deferral here (runs before the vanilla update every frame);
+        // build only once the entry/respawn has settled for a couple of ticks
+        if (state.ghostsPendingCreate && state.ghostOwner == this && !state.isSimulating && g_ghostCreateGuardDepth == 0) {
+            if (++state.ghostsPendingAge >= 2) {
+                state.ghostsPendingCreate = false;
+                state.ghostsPendingAge = 0;
+                if (createGhostPair(this)) {
+                    say("buffer ready | {} | {} cycles", stageText(), stageKey());
+                }
             }
         }
         PlayLayer::update(deltaTime);
@@ -14517,6 +14539,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         dropGhosts();
         state.ghostOwner = this;
         state.ghostsPendingCreate = true;
+        state.ghostsPendingAge = 0;
         forgetPress();
         state.hasRealInput = false;
         state.hasAppliedInput = false;
@@ -14527,7 +14550,12 @@ class $modify(BufPlayLayer, PlayLayer) {
         state.tickDeltaX = 0.f;
         state.tickLengthSeconds = TICK_DURATION;
         state.tickOutlierStreak = 0;
-        PlayLayer::resetLevel();
+        {
+            // vanilla resetLevel rebuilds the real players and may tick them;
+            // the deferred-creation fallback must not fire inside that chain
+            GhostCreateGuard createGuard;
+            PlayLayer::resetLevel();
+        }
     }
 
     void resetLevelFromStart() {
@@ -14546,7 +14574,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         state.tickDeltaX = 0.f;
         state.tickLengthSeconds = TICK_DURATION;
         state.tickOutlierStreak = 0;
-        PlayLayer::resetLevelFromStart();
+        {
+            GhostCreateGuard createGuard;
+            PlayLayer::resetLevelFromStart();
+        }
     }
 
 
@@ -15115,10 +15146,18 @@ class $modify(BufPlayerObject, PlayerObject) {
         // fallback for layers whose update does not pass through
         // PlayLayer::update (editor playtest): PlayerObject::update always
         // runs, and creation here is still outside every init hook chain
-        if (state.ghostsPendingCreate && gameLayer && state.ghostOwner == gameLayer && !gameLayer->m_isPaused) {
-            state.ghostsPendingCreate = false;
-            if (createGhostPair(gameLayer)) {
-                say("buffer ready | {} | {} cycles", stageText(), stageKey());
+        if (state.ghostsPendingCreate && gameLayer && state.ghostOwner == gameLayer && !gameLayer->m_isPaused
+            && g_ghostCreateGuardDepth == 0 && this == gameLayer->m_player1) {
+            // editor layers never pass through BufPlayLayer::update, so age the
+            // deferral here too; the higher threshold keeps normal layers (where
+            // BufPlayLayer::update already aged this same frame) creating from
+            // that earlier, safer call site instead of mid player-update
+            if (++state.ghostsPendingAge >= 4) {
+                state.ghostsPendingCreate = false;
+                state.ghostsPendingAge = 0;
+                if (createGhostPair(gameLayer)) {
+                    say("buffer ready | {} | {} cycles", stageText(), stageKey());
+                }
             }
         }
         if (gameLayer && this == gameLayer->m_player1 && !gameLayer->m_isPaused) {
@@ -15225,7 +15264,13 @@ class $modify(BufPlayerObject, PlayerObject) {
     // playingEndEffect are inline in the bindings and cannot be hooked;
     // their nodes are covered by the per-sim sweep and teardown nulling)
     void setupStreak() {
-        if (!ghostEffect()) PlayerObject::setupStreak();
+        // construction must run vanilla streak setup: other mods' PlayerObject::init
+        // wrappers (QoLMod's LongerStreak) dereference the trail fields right after
+        // the original init returns, and suppressing creation-time setup left them
+        // null - the Android level-entry/respawn crash in 2.3.14 survived deferral
+        // because creation still built trail-less ghosts. Trails on a hidden ghost
+        // are harmless; simulation-time calls stay suppressed below.
+        if (g_ghostUnderConstruction || !ghostEffect()) PlayerObject::setupStreak();
     }
 
     void updateSwingFire() {
