@@ -629,6 +629,7 @@ namespace {
         int releaseShiftTicks = 0;
         int orbHoldFloorTicks = -1;
         int orbPressDeliveredTick = -1;
+        int orbAlignedHoldTicks = -1;
         int waveHorizonTicks = 65;
         bool assumeOrbHits = true;
         bool isHeld1 = false, isHeld2 = false;
@@ -3443,6 +3444,7 @@ finally {
         state.releaseShiftTicks = 0;
         state.orbHoldFloorTicks = -1;
         state.orbPressDeliveredTick = -1;
+        state.orbAlignedHoldTicks = -1;
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
         state.retapTick = -1;
@@ -13253,29 +13255,37 @@ finally {
         state.orbClickEnabled = false;
         state.wasOrbTiming = false;
         state.intendedOrbObject = nullptr;
+        state.orbAlignedHoldTicks = -1;
 
         if (learnedDelay > 0 && learnedDelay <= searchWindowTicks) {
-            int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+            int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
             if (state.pressOrbRingObject && learnedResult >= horizonTicks
                 && orbRingEnabled(state.pressOrbRingObject)
-                && (!protectGroundedJump || state.simPressGrounded)
                 && learnedDelay <= orbWindowFor(state.pressOrbRingObject)) {
-                *landingTick = learnedResult;
-                state.intendedOrbObject = state.pressOrbRingObject;
-                state.orbClickEnabled = state.assumeOrbHits;
-                return learnedDelay;
+                int touchTick = state.orbUseTick;
+                int holdTicks = touchTick >= learnedDelay ? (touchTick - learnedDelay) + st(4) : releaseAfterTicks;
+                int confirmResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, holdTicks, horizonTicks, &simulationEnd);
+                if (state.pressOrbRingObject && confirmResult >= horizonTicks
+                    && (!protectGroundedJump || state.simPressGrounded)) {
+                    *landingTick = confirmResult;
+                    state.intendedOrbObject = state.pressOrbRingObject;
+                    state.orbAlignedHoldTicks = holdTicks;
+                    state.orbClickEnabled = state.assumeOrbHits;
+                    return learnedDelay;
+                }
             }
         }
 
         state.probeOrbCandidates.clear();
         state.isProbing = true;
         state.skipPressHandling = true;
-        simulate(gameLayer, player1, player2, isDual, 0, true, searchWindowTicks + 2, -1, searchWindowTicks + 2, &simulationEnd);
+        int probeHorizonTicks = std::min(horizonTicks, std::max(searchWindowTicks + 2, st(44)));
+        simulate(gameLayer, player1, player2, isDual, 0, true, probeHorizonTicks, -1, probeHorizonTicks, &simulationEnd);
         state.skipPressHandling = false;
         state.isProbing = false;
         std::string traceText;
 
-        int currentResult = simulate(gameLayer, player1, player2, isDual, 0, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+        int currentResult = simulate(gameLayer, player1, player2, isDual, 0, true, horizonTicks, -1, horizonTicks, &simulationEnd);
         RingObject* currentRing = state.pressOrbRingObject;
         bool currentUsesOrb = currentRing != nullptr;
         int maxDelayTicks = searchWindowTicks + st(4);
@@ -13293,7 +13303,7 @@ finally {
                     continue;
                 }
                 bool isAlreadyTouching = candidateProbe.touchSampleTick == 0;
-                if (!isAlreadyTouching && candidateProbe.closeSampleTick > searchWindowTicks) {
+                if (!isAlreadyTouching && candidateProbe.closeSampleTick > probeHorizonTicks) {
                     continue;
                 }
                 if (candidateProbe.closeDistanceSquared > candidateProbe.touchDistanceSquared * (CLOSE_DISTANCE_FRACTION * CLOSE_DISTANCE_FRACTION)) {
@@ -13329,7 +13339,7 @@ finally {
                 if (clickMs() > state.budgetMilliseconds) {
                     break;
                 }
-                int timingResult = simulate(gameLayer, player1, player2, isDual, timingDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+                int timingResult = simulate(gameLayer, player1, player2, isDual, timingDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
                 bool isTimingOrbUsed = state.pressOrbRingObject == currentRing;
                 if (state.explainEnabled) {
                     traceText += fmt::format(" +{}:{}{}", timingDelay, timingResult, isTimingOrbUsed ? "o" : "-");
@@ -13352,16 +13362,16 @@ finally {
                 state.intendedOrbObject = currentRing;
             }
         }
-        else if (!currentUsesOrb && targetProbe && targetCloseTick >= 0 && targetCloseTick <= orbWindowFor(targetProbe->ringObject)) {
+        else if (!currentUsesOrb && targetProbe && targetCloseTick >= 0 && targetCloseTick <= probeHorizonTicks) {
 
             int nearBestResult = -1;
-            int nearLow = std::max(1, targetCloseTick);
-            int nearHigh = std::min(targetCloseTick + st(4), maxDelayTicks);
+            int nearLow = std::max(1, targetCloseTick - st(20));
+            int nearHigh = std::min(targetCloseTick + st(4), st(64));
             for (int nearDelay = nearLow; nearDelay <= nearHigh; ++nearDelay) {
                 if (clickMs() > state.budgetMilliseconds) {
                     break;
                 }
-                int nearResult = simulate(gameLayer, player1, player2, isDual, nearDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+                int nearResult = simulate(gameLayer, player1, player2, isDual, nearDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
                 bool isNearOrbUsed = state.pressOrbRingObject == targetProbe->ringObject;
                 if (state.explainEnabled) {
                     traceText += fmt::format(" +{}:{}{}", nearDelay, nearResult, isNearOrbUsed ? "o" : "-");
@@ -13386,18 +13396,31 @@ finally {
             }
         }
 
-        if (currentUsesOrb && orbRingEnabled(currentRing)) {
+        if (foundTick > 0 && currentUsesOrb && orbRingEnabled(currentRing)) {
             state.intendedOrbObject = currentRing;
         }
-        else if (targetProbe) {
+        else if (foundTick > 0 && targetProbe) {
             state.intendedOrbObject = targetProbe->ringObject;
         }
-        // a click made on the ground meant "jump": never let an aligned delay carry
-        // that press past leaving the ground (orb under the click at a gap edge),
-        // which would swallow the jump entirely if the orb is then missed
-        if (foundTick > 0 && protectGroundedJump) {
-            simulate(gameLayer, player1, player2, isDual, foundTick, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
-            if (!state.simPressGrounded) {
+        if (foundTick > 0) {
+            // candidates were found with an unlimited hold so jump -> orb arcs count:
+            // re-verify with a realistic hold that releases shortly after activation
+            // and record that hold as the delivery floor. A click made on the ground
+            // meant "jump": also never let the delay carry that press past leaving
+            // the ground (orb under the click at a gap edge), which would swallow
+            // the jump entirely if the orb is then missed
+            simulate(gameLayer, player1, player2, isDual, foundTick, true, horizonTicks, -1, horizonTicks, &simulationEnd);
+            int touchTick = state.orbUseTick;
+            int holdTicks = touchTick >= foundTick ? (touchTick - foundTick) + st(4) : releaseAfterTicks;
+            int confirmResult = simulate(gameLayer, player1, player2, isDual, foundTick, true, horizonTicks, holdTicks, horizonTicks, &simulationEnd);
+            bool confirmOk = state.pressOrbRingObject && (confirmResult >= horizonTicks || confirmResult >= std::min(horizonTicks, currentResult));
+            if (protectGroundedJump && !state.simPressGrounded) {
+                confirmOk = false;
+            }
+            if (confirmOk) {
+                state.orbAlignedHoldTicks = holdTicks;
+            }
+            else {
                 foundTick = 0;
                 state.intendedOrbObject = nullptr;
             }
@@ -13670,6 +13693,12 @@ finally {
         for (int candidateDelay = 1; candidateDelay <= maxDelayTicks; ++candidateDelay) {
             SimEnd simulationEnd;
             int candidateResult = simulateOrbs(gameLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, releaseAfterTicks, hasWave ? horizonTicks : targetTick, &simulationEnd);
+            if (!hasWave && isDown && releaseAfterTicks >= 0 && state.orbUseTick < 0 && state.firstOrbTouchTick > candidateDelay + releaseAfterTicks) {
+                // the orb is reached only after the simulated tap releases: retry
+                // holding through the touch (jump -> orb arcs over a gap)
+                int orbHoldTicks = (state.firstOrbTouchTick - candidateDelay) + st(4);
+                candidateResult = simulateOrbs(gameLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, orbHoldTicks, targetTick, &simulationEnd);
+            }
             if (candidateResult > debugBestResult) {
                 debugBestResult = candidateResult;
                 debugBestDelay = candidateDelay;
@@ -13950,7 +13979,7 @@ finally {
                 state.inputShiftTicks = candidateDelay;
                 state.lastOrbDelayTicks = candidateDelay;
                 queueInput(candidateDelay - earlyTicks, isDown);
-                state.orbHoldFloorTicks = releaseAfterTicks > 0 ? releaseAfterTicks : -1;
+                state.orbHoldFloorTicks = state.orbAlignedHoldTicks > 0 ? state.orbAlignedHoldTicks : (releaseAfterTicks > 0 ? releaseAfterTicks : -1);
                 state.orbPressDeliveredTick = -1;
                 if (state.ghostPreviewEnabled) {
                     recordGhostPreview(playLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, releaseAfterTicks);
@@ -14017,6 +14046,11 @@ finally {
             return false;
         }
 
+        int savedOrbHoldFloorTicks = -1;
+        if (isDown && !isCubeStyleWave && !isRobotPress && !isSpiderPress && !isUfoPress && !isShipInput
+            && state.pressOrbRingObject && state.orbUseTick >= savedTick) {
+            savedOrbHoldFloorTicks = (state.orbUseTick - savedTick) + st(4);
+        }
         if (isDown && !state.skipPressHandling) {
             SimEnd verificationEnd;
             int verificationHorizonTicks = st(8);
@@ -14043,6 +14077,10 @@ finally {
             : isRobotPress ? fmt::format("  hold {}t", robotUsedHoldTicks) : std::string());
         state.inputShiftTicks = savedTick;
         queueInput(savedTick - earlyTicks, isDown);
+        if (savedOrbHoldFloorTicks > 0) {
+            state.orbHoldFloorTicks = savedOrbHoldFloorTicks;
+            state.orbPressDeliveredTick = -1;
+        }
         return true;
     }
 
