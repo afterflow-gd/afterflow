@@ -1,3 +1,7 @@
+# v2.3.6
+- Hardening after the Mega Hack level-entry crash: **all** ghost-suppressed effect hooks (`setupStreak`, particles, circles, rotations, streak fades, complete effect, …) now run at outermost priority, so no other mod's handler ever executes on a ghost. Also creates the deferred ghosts from `PlayerObject::update` as a fallback for layers that bypass `PlayLayer::update` (editor playtest).
+- Bumped version to `2.3.6`.
+
 # v2.3.5
 - **Windows + Mega Hack: no more crash on level entry.** Creating the buffer ghosts inside `PlayLayer::init` ran Mega Hack's `PlayerObject::setupStreak` hook on them while its per-level state was still uninitialized (write to `0x1B8`). Ghost creation is now deferred to the first `PlayLayer::update`, after the whole init hook chain has returned, and the `setupStreak`/`addAllParticles`/`updateSwingFire` suppression hooks now run at outermost priority so other mods' handlers never execute on ghosts at all.
 - Bumped version to `2.3.5`.

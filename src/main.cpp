@@ -14911,6 +14911,25 @@ class $modify(BufPlayerObject, PlayerObject) {
         (void)self.setHookPriority("PlayerObject::setupStreak", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayerObject::addAllParticles", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayerObject::updateSwingFire", MOD_HOOK_PRIORITY);
+        // every other ghost-suppressed effect hook gets the same treatment:
+        // a mod whose handler calls the original then touches state vanilla
+        // created crashes the same way if our suppression swallowed it first
+        (void)self.setHookPriority("PlayerObject::spawnCircle", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::spawnDualCircle", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::spawnPortalCircle", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::spawnScaleCircle", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::playBumpEffect", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::playSpawnEffect", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::createFadeOutDartStreak", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::fadeOutStreak2", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::playDynamicSpiderRun", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::animatePlatformerJump", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::runBallRotation", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::runBallRotation2", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::runNormalRotation", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::toggleGhostEffect", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::activateStreak", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayerObject::playCompleteEffect", MOD_HOOK_PRIORITY);
     }
 
     // NOTE: no constructor here. $modify classes are never instantiated (vanilla
@@ -14925,6 +14944,15 @@ class $modify(BufPlayerObject, PlayerObject) {
             return;
         }
         auto* gameLayer = GameManager::get()->m_playLayer;
+        // fallback for layers whose update does not pass through
+        // PlayLayer::update (editor playtest): PlayerObject::update always
+        // runs, and creation here is still outside every init hook chain
+        if (state.ghostsPendingCreate && gameLayer && state.ghostOwner == gameLayer && !gameLayer->m_isPaused) {
+            state.ghostsPendingCreate = false;
+            if (createGhostPair(gameLayer)) {
+                say("buffer ready | {} | {} cycles", stageText(), stageKey());
+            }
+        }
         if (gameLayer && this == gameLayer->m_player1 && !gameLayer->m_isPaused) {
             ++currentTick;
             if (state.isEnabled) {
