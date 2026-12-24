@@ -1,3 +1,7 @@
+# v2.3.11
+- **Cube blue (gravity) orbs buffer reliably now.** Orb-aligned presses are simulated with a median-tap-length hold, but a quick physical tap delivered a much shorter hold — often releasing before the player even reached the orb, so hold-to-activate orbs intermittently missed depending on tap length. The delivered hold for orb-aligned presses now floors at the simulated hold length; longer holds are untouched.
+- Bumped version to `2.3.11`.
+
 # v2.3.10
 - **Disabling ghost preview now actually disables it.** Recording was gated by the setting, but advancing was not: a previously recorded preview ghost kept replaying indefinitely, and the setting had no change listener, so toggling it off in settings left the cached state stale until the next level load. The preview now drops its ghosts immediately when disabled, both in the per-frame advance and via a live setting listener.
 - Bumped version to `2.3.10`.
