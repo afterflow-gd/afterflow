@@ -1,3 +1,7 @@
+# v2.3.12
+- **A ground click near a gap with an orb no longer loses your jump.** If an orb was touching the player at click time (e.g. an orb in a gap at the edge), orb alignment could delay the press past leaving the ground; if the orb was then missed, the jump was swallowed entirely. Grounded clicks (with ground-align off) now only accept an aligned press that still fires while grounded in simulation; otherwise the normal jump path runs.
+- Bumped version to `2.3.12`.
+
 # v2.3.11
 - **Cube blue (gravity) orbs buffer reliably now.** Orb-aligned presses are simulated with a median-tap-length hold, but a quick physical tap delivered a much shorter hold — often releasing before the player even reached the orb, so hold-to-activate orbs intermittently missed depending on tap length. The delivered hold for orb-aligned presses now floors at the simulated hold length; longer holds are untouched.
 - Bumped version to `2.3.11`.

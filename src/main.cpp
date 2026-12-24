@@ -715,6 +715,7 @@ namespace {
         int simulationTick = 0;
         int firstOrbTouchTick = -1;
         int orbUseTick = -1;
+        bool simPressGrounded = false;
         RingObject* firstOrbRingObject = nullptr;
         PlayerObject* firstOrbPlayerObject = nullptr;
         int orbCloseSampleTick = -1;
@@ -12623,6 +12624,7 @@ finally {
         state.hasGhostHitPortal = false;
         state.firstOrbTouchTick = -1;
         state.orbUseTick = -1;
+        state.simPressGrounded = false;
         state.firstOrbRingObject = nullptr;
         state.firstOrbPlayerObject = nullptr;
         state.orbCloseSampleTick = -1;
@@ -12719,6 +12721,7 @@ finally {
             }
 
             if (currentTick == delayTicks && !state.skipPressHandling) {
+                state.simPressGrounded = state.ghostPlayer1->m_isOnGround && (!state.ghostPlayer2 || state.ghostPlayer2->m_isOnGround);
                 pressGhost(state.ghostPlayer1, isDown, true);
                 if (isSecondPlayer) {
                     pressGhost(state.ghostPlayer2, isDown, true);
@@ -13239,7 +13242,7 @@ finally {
         return objectId == 1704 || objectId == 1751;
     }
 
-    int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int* landingTick) {
+    int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int* landingTick, bool protectGroundedJump) {
         int searchWindowTicks = st(std::clamp(state.orbWindowTicks, 1, 64));
         // the Orbs page window offset for this ring's kind, on top of the global window
         auto orbWindowFor = [&](RingObject* ringObject) {
@@ -13255,6 +13258,7 @@ finally {
             int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
             if (state.pressOrbRingObject && learnedResult >= horizonTicks
                 && orbRingEnabled(state.pressOrbRingObject)
+                && (!protectGroundedJump || state.simPressGrounded)
                 && learnedDelay <= orbWindowFor(state.pressOrbRingObject)) {
                 *landingTick = learnedResult;
                 state.intendedOrbObject = state.pressOrbRingObject;
@@ -13387,6 +13391,16 @@ finally {
         }
         else if (targetProbe) {
             state.intendedOrbObject = targetProbe->ringObject;
+        }
+        // a click made on the ground meant "jump": never let an aligned delay carry
+        // that press past leaving the ground (orb under the click at a gap edge),
+        // which would swallow the jump entirely if the orb is then missed
+        if (foundTick > 0 && protectGroundedJump) {
+            simulate(gameLayer, player1, player2, isDual, foundTick, true, horizonTicks, releaseAfterTicks, horizonTicks, &simulationEnd);
+            if (!state.simPressGrounded) {
+                foundTick = 0;
+                state.intendedOrbObject = nullptr;
+            }
         }
         if (state.explainEnabled) {
             say("orb: closest {} ({}), press now {} -> {}t |{} => {}", targetProbe ? targetCloseTick : -1,
@@ -13930,7 +13944,7 @@ finally {
         bool isGrounded = player1->m_isOnGround && (!player2 || player2->m_isOnGround);
         if (isDown && !hasWave && !hasShip && state.orbAlignEnabled && state.smartEnabled && (!isGrounded || state.orbAlignToGround || isOrbUnderClick)) {
             int orbLandingTick = 0;
-            int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, &orbLandingTick);
+            int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, &orbLandingTick, isGrounded && !state.orbAlignToGround);
             if (candidateDelay > 0) {
                 say("orb {} +{}t ({:g}f) -> {}t", state.wasOrbTiming ? "timing" : "press", candidateDelay, candidateDelay * TICK_DURATION, orbLandingTick);
                 state.inputShiftTicks = candidateDelay;
