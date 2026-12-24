@@ -1,3 +1,7 @@
+# v2.3.8
+- **No more stray ghost icons floating in the level.** The qualified `CCNode::setVisible(false)` used since the Android art fix bypasses `PlayerObject::setVisible` — the override is what hides `m_mainLayer` and the icon/vehicle sprites — so simulation ghosts left their art visible at the last predicted position. Sim ghost art is now hidden directly (creation, state copy, and sim exit); preview ghosts stay visible on purpose.
+- Bumped version to `2.3.8`.
+
 # v2.3.7
 - **Clicking no longer crashes the game.** Suppressing `setupStreak` on ghosts left the trail nodes (`m_regularTrail`/`m_shipStreak`/`m_waveTrail`) null, but `PlayerObject::setPosition` dereferences them unconditionally and `copyAttributes` virtual-calls `setPosition` on the ghost during every state copy — the first click read `[0x0]` inside `setPosition`. Ghosts now get their trail nodes created for real once at creation (and defensively at every state copy); teardown already nulls those fields before the nodes are freed.
 - Bumped version to `2.3.7`.
