@@ -175,18 +175,9 @@ jobs:
           tag="${{ steps.tag.outputs.tag }}"
           {
             echo "# Afterflow V${tag#v}"
-            echo "+ Fixed gamemode buffering (reference, v2.2912 gamemode buffering wouldn't work.)"
-            echo "+ Orb Buffering + tab. Orb buffering is officially here and working!"
-            echo "+ New UI/UX Layout! Instead of a horizontal layout, we switched it out with a sidebar layout!"
-            echo "+ Gradient themes"
-            echo "+ Reworked the Settings page"
-            echo "+ Smoother animations"
-            echo "+ Added icons to the sidebar buttons"
-            echo "+ Frosted Style"
-            echo "-/+ Changed glow so it looks and feels better"
-            echo "-/+ Changed onboarding to add styles."
-            echo "- Removed the 120t+ warning"
-            echo "- Removed the subtle 120+ ticks may lag devices text."
+            echo "+ Fixes update notices for 2.29.x installs, which were never told to update"
+            echo "+ Skips buffering instead of using an incomplete ghost player"
+            echo "+ Includes the earlier crash fixes from 2.3.x"
           } > notes.md
           cat notes.md
 
