@@ -1,8 +1,10 @@
 name: Release Afterflow
 
-# Publishes a GitHub release once every platform has built. The tag is the
-# version: push a tag like 2.29.0 (or v2.29.0) and the workflow builds the
-# packages, merges them and uploads the result to the release for that tag.
+# Publishes a GitHub release from the package that "Build Afterflow" already
+# made for the tagged commit, so nothing is compiled twice. The tag is the
+# version: push a tag like 2.29.0 (or v2.29.0) on a commit that has been built
+# on main. If that build is still running, this waits for it. Build files expire
+# after a while; to release an old commit, run "Build Afterflow" on it again.
 #
 # There is one package per release, for geometry dash 2.2091 on geode 6: the
 # in-game update downloads
@@ -22,128 +24,18 @@ on:
 
 permissions:
   contents: write
+  actions: read
+  checks: read
 
 jobs:
-  # ------------------------------------------------------------------ 2.2091
-  build-2091:
-    name: ${{ matrix.config.name }} (GD 2.2091)
-    runs-on: ${{ matrix.config.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - name: Windows
-            os: windows-latest
-            id: win
-          - name: macOS
-            os: macos-26-intel
-            id: mac
-          - name: iOS
-            os: macos-26-intel
-            id: ios
-            target: iOS
-            # pinned, but it has to be a commit whose bindings tree contains
-            # bindings/2.2091: the ios job builds codegen locally and it has
-            # nothing to generate for a gd version the pin predates
-            bindings-ref: d809df8ec8dd138e07fee335c2eba6df8c08acb8
-            configure-args: -DSKIP_BUILDING_CODEGEN=OFF
-          - name: Android32
-            os: ubuntu-latest
-            id: android32
-            target: Android32
-          - name: Android64
-            os: ubuntu-latest
-            id: android64
-            target: Android64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build the mod
-        id: build
-        uses: geode-sdk/build-geode-mod@main
-        with:
-          sdk: given
-          cli: latest
-          # the packages are merged by the merge job below, so the action must
-          # not upload its own combined artifacts
-          combine: false
-          target: ${{ matrix.config.target }}
-          bindings-ref: ${{ matrix.config.bindings-ref }}
-          configure-args: ${{ matrix.config.configure-args }}
-
-      - name: Upload the GD 2.2091 build
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-2091-${{ matrix.config.id }}
-          path: ${{ steps.build.outputs.build-output }}/*.geode
-          if-no-files-found: error
-
-  # ------------------------------------------------------------------ merge
-  merge:
-    name: Merge the platform packages
-    runs-on: ubuntu-latest
-    needs: [build-2091]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: geode-sdk/cli/.github/actions/setup@main
-        with:
-          version: latest
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: release-*
-          path: artifacts
-
-      # same merge the geode combine action does, without the --zstd flag:
-      # zstd is what breaks the mod on ios
-      - name: Merge the platform packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          args=""
-          for platform in win mac android32 android64 ios; do
-            for mod in $(find "./artifacts/release-2091-$platform" -name '*.geode' -type f 2>/dev/null); do
-              args="$args $mod"
-            done
-          done
-          if [ -z "$args" ]; then
-            echo "no package found" >&2
-            exit 1
-          fi
-          echo "Merging:$args"
-          geode package merge $args
-          first=$(echo $args | awk '{print $1}')
-          cp "$first" out/afterflow.prsevend.geode
-          ls -la out/
-
-      - name: Verify the packages are readable on ios
-        run: python3 tools/check-geode-compression.py out
-
-      - name: Verify the packages contain every platform binary
-        run: python3 tools/check-geode-platforms.py out
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-packages
-          path: out
-
-  # ------------------------------------------------------------------ publish
   publish:
     name: Publish the release
     runs-on: ubuntu-latest
-    needs: [merge]
 
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
         with:
-          name: release-packages
-          path: packages
+          fetch-depth: 0
 
       - name: Resolve the tag
         id: tag
@@ -152,11 +44,16 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             tag="${{ inputs.tag }}"
+            # an existing tag decides which commit gets released
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              git checkout -q "refs/tags/$tag"
+            fi
           else
             tag="${GITHUB_REF_NAME}"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Check that the tag matches the mod version
         shell: bash
@@ -167,6 +64,37 @@ jobs:
             echo "version.txt says $version but the tag is ${{ steps.tag.outputs.tag }}" >&2
             exit 1
           fi
+
+      - name: Download the package built for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha="${{ steps.tag.outputs.sha }}"
+          # the tag can be pushed together with the commit, before the build
+          # run is listed
+          run=""
+          for attempt in 1 2 3 4 5 6; do
+            run="$(gh run list --workflow build.yml --commit "$sha" --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty')"
+            [ -n "$run" ] && break
+            sleep 10
+          done
+          if [ -z "$run" ]; then
+            echo "Build Afterflow never ran for $sha; push it to main first" >&2
+            exit 1
+          fi
+          echo "Using build run $run"
+          gh run watch "$run" --exit-status --interval 30
+          gh run download "$run" --name "Build Output" --dir packages
+          ls -la packages/
+
+      - name: Verify the package is readable on ios
+        run: python3 tools/check-geode-compression.py packages
+
+      - name: Verify the package contains every platform binary
+        run: python3 tools/check-geode-platforms.py packages
 
       - name: Write the release notes
         shell: bash
@@ -197,7 +125,7 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
             echo "tag $tag already exists"
           else
-            git tag -a "$tag" -m "Afterflow v$tag" "${{ github.sha }}"
+            git tag -a "$tag" -m "Afterflow v$tag" "${{ steps.tag.outputs.sha }}"
             git push origin "$tag"
           fi
 
