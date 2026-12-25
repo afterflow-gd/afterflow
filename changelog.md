@@ -1,3 +1,10 @@
+# v2.30.1
+- Wave: the search no longer gives up after four delays that crash at the same moment.
+- Wave: long delay stages are no longer cut off by the per-click simulation cap.
+- Slow predictions in heavy levels get at least 50 ms before being abandoned.
+- Removed the 2.30.0 check that skipped buffering when a ghost looked unready.
+- Bumped version to `2.30.1`.
+
 # v2.30.0
 - **Version jumps to 2.30.0 so 2.29.x installs are offered updates again.** 2.29.x compares as newer than 2.3.x, so those installs were never told to update.
 - Buffering is skipped, and the click plays raw, if a simulation ghost is missing its sprites or trails.

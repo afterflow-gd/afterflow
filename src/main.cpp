@@ -124,6 +124,12 @@ namespace {
     constexpr int SPIDER_RETAP_TICKS[] = { 4, 8, 12 };
     constexpr int SPIDER_MIN_RETAP_TICKS = 4;
     constexpr int SAME_CRASH_TRY_COUNT = 4;
+    // a single simulation is only cut off past this, so dense levels on slow devices
+    // still get an answer instead of silently playing every click raw
+    constexpr double MID_SIM_ABORT_MS = 50.0;
+    // a wave candidate costs up to four sims (the run plus three turn margins), so the
+    // cap has to cover the longest 40 tick wave search and its base run
+    constexpr int MAX_SIMS_PER_CLICK = 200;
     constexpr int SHIP_RECOVERY_TICKS[] = { 8, 16, 24 };
     constexpr int UFO_REFLAP_TICKS[] = { 6, 12, 18 };
 
@@ -12013,19 +12019,6 @@ finally {
         if (ghostPlayer->m_spiderSprite) ghostPlayer->m_spiderSprite->setVisible(false);
     }
 
-    // copyAttributes and update both reach PlayerObject::setPosition, which
-    // dereferences the art sprites and the trail: try to create whatever is
-    // missing and report whether the ghost is now safe to drive
-    bool ensureGhostReady(PlayerObject* ghostPlayer) {
-        if (!ghostPlayer) {
-            return false;
-        }
-        ensureGhostArt(ghostPlayer);
-        ensureGhostTrails(ghostPlayer);
-        return ghostArtReady(ghostPlayer) && ghostPlayer->m_regularTrail
-            && ghostPlayer->m_shipStreak && ghostPlayer->m_waveTrail;
-    }
-
     void setGhostPosition(PlayerObject* ghostPlayer, CCPoint const& position) {
         if (!ghostPlayer) {
             return;
@@ -12220,10 +12213,9 @@ finally {
         }
     }
 
-    bool copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
-        if (!ensureGhostReady(ghostPlayer)) {
-            return false;
-        }
+    void copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
+        ensureGhostArt(ghostPlayer);
+        ensureGhostTrails(ghostPlayer);
         ghostPlayer->CCNode::setVisible(false);
         ghostPlayer->resetTouchedRings(true);
         // keep the ghost's own retain-owned members across the copy: in
@@ -12356,7 +12348,7 @@ finally {
         // return must not leave the copyAttributes-aliased pointer in place
         ghostPlayer->m_pendingCheckpoint = nullptr;
         if (!state.fullSimulationState) {
-            return true;
+            return;
         }
 
         ghostPlayer->m_isShip = realPlayer->m_isShip;
@@ -12514,7 +12506,6 @@ finally {
         ghostPlayer->m_stateNoAutoJump = realPlayer->m_stateNoAutoJump;
         ghostPlayer->m_stateScale = realPlayer->m_stateScale;
         ghostPlayer->m_stateNoWallPush = realPlayer->m_stateNoWallPush;
-        return true;
     }
 
     InputKind kindOf(PlayerObject* playerObject) {
@@ -12675,7 +12666,7 @@ finally {
             *simulationEnd = SimEnd::StopSearch;
             return -1;
         }
-        if (state.clickBudgetActive && ++state.clickSimCount > 120) {
+        if (state.clickBudgetActive && ++state.clickSimCount > MAX_SIMS_PER_CLICK) {
             *simulationEnd = SimEnd::StopSearch;
             return -1;
         }
@@ -12713,9 +12704,9 @@ finally {
             state.realRectanglePlayer1 = player1->getObjectRect();
             state.realRectanglePlayer2 = isSecondPlayer ? player2->getObjectRect() : state.realRectanglePlayer1;
         }
-        if (!copyState(state.ghostPlayer1, player1) || (isSecondPlayer && !copyState(state.ghostPlayer2, player2))) {
-            *simulationEnd = SimEnd::StopSearch;
-            return -1;
+        copyState(state.ghostPlayer1, player1);
+        if (isSecondPlayer) {
+            copyState(state.ghostPlayer2, player2);
         }
         state.isHeld1 = state.isHeld2 = state.hasAppliedInput;
         state.isAuto1 = state.isAuto2 = false;
@@ -12753,7 +12744,7 @@ finally {
             // the click budget used to be checked only between candidates, so one
             // long simulation in a dense level could stall the main thread for
             // seconds (freeze, then death from the late input); abort mid-sim instead
-            if ((currentTick & 7) == 0 && state.clickBudgetActive && clickMs() > state.budgetMilliseconds + 10.0) {
+            if ((currentTick & 7) == 0 && state.clickBudgetActive && clickMs() > std::max(state.budgetMilliseconds + 10.0, MID_SIM_ABORT_MS)) {
                 *simulationEnd = SimEnd::StopSearch;
                 break;
             }
@@ -13077,11 +13068,7 @@ finally {
                 (*ghostSlot)->m_particleSystems->removeAllObjects();
             }
         }
-        if (!copyState(*ghostSlot, realPlayer)) {
-            // callers treat null as "no preview"; the slot keeps ownership
-            (*ghostSlot)->CCNode::setVisible(false);
-            return nullptr;
-        }
+        copyState(*ghostSlot, realPlayer);
         (*ghostSlot)->unscheduleUpdate();
         (*ghostSlot)->stopAllActions();
         (*ghostSlot)->CCNode::setVisible(true);
@@ -13682,7 +13669,6 @@ finally {
         int targetTick = std::min(horizonTicks, baseDelay + st(12));
         debugBestDelay = 0;
         debugBestResult = -1;
-        int sameCrashStreak = 0;
         for (int candidateDelay = 1; candidateDelay <= maxDelayTicks; ++candidateDelay) {
             SimEnd simulationEnd;
             int candidateResult = waveScore(gameLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, targetTick, &simulationEnd);
@@ -13704,9 +13690,6 @@ finally {
                     }
                 }
                 return candidateDelay;
-            }
-            if (sameCrash(candidateDelay, candidateResult, baseDelay, sameCrashStreak)) {
-                return 0;
             }
             if (std::chrono::duration<double, std::milli>(clock::now() - startTime).count() > state.budgetMilliseconds) {
                 say("prediction budget hit at +{} ticks", candidateDelay);
@@ -13872,12 +13855,6 @@ finally {
 
         bool hasShip = player1 && (player1->m_isShip || (player2 && player2->m_isShip));
         if (!player1 || player1->m_isDead || (hasShip && !state.shipBufferEnabled)) {
-            resetPending();
-            state.hasAppliedInput = isDown;
-            return false;
-        }
-
-        if (!ensureGhostReady(state.ghostPlayer1) || (player2 && !ensureGhostReady(state.ghostPlayer2))) {
             resetPending();
             state.hasAppliedInput = isDown;
             return false;

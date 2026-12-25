@@ -175,9 +175,9 @@ jobs:
           tag="${{ steps.tag.outputs.tag }}"
           {
             echo "# Afterflow V${tag#v}"
-            echo "+ Fixes update notices for 2.29.x installs, which were never told to update"
-            echo "+ Skips buffering instead of using an incomplete ghost player"
-            echo "+ Includes the earlier crash fixes from 2.3.x"
+            echo "+ Wave buffering: searches longer delays before giving up"
+            echo "+ Gives slow predictions in heavy levels more time"
+            echo "- Removed the 2.30.0 check that could skip buffering"
           } > notes.md
           cat notes.md
 
