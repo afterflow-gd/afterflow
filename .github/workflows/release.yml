@@ -104,12 +104,12 @@ jobs:
           {
             echo "# Afterflow V${tag#v}"
             echo ""
-            echo "## Fixed"
-            echo "* Opening and quickly closing the Afterflow menu in a level no longer freezes the game: the level resumes, and the pause menu and exiting work again."
-            echo "* Closing and quickly reopening the menu no longer leaves the level stuck on pause."
+            echo "## Added"
+            echo "+ Seasonal themes, in their own row below the gradients: christmas, evergreen, candy cane, snowfall and blizzard."
+            echo "+ Falling snow inside the panel on all five seasonal themes."
             echo ""
             echo "## Changed"
-            echo "* Afterflow only resumes a level that it paused itself."
+            echo "* The theme rows in settings sit slightly closer together to make room for the new one."
           } > notes.md
           cat notes.md
 

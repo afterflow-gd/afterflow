@@ -1,3 +1,11 @@
+# v2.30.6
+## Added
+- Seasonal themes, in their own row below the gradients: christmas, evergreen, candy cane, snowfall and blizzard.
+- Falling snow inside the panel on all five seasonal themes.
+
+## Changed
+- The theme rows in settings sit slightly closer together to make room for the new one.
+
 # v2.30.5
 ## Fixed
 - Opening and quickly closing the Afterflow menu in a level no longer freezes the game: the level resumes, and the pause menu and exiting work again.

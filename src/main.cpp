@@ -1315,6 +1315,13 @@ namespace {
             { "arctic", "ártico", "bắc cực", "арктика" },
             { "carbon", "carbono", "carbon", "карбон" },
             { "gradient", "degradado", "chuyển sắc", "градиент" },
+            // seasonal theme names
+            { "seasonal", "temporada", "theo mùa", "сезонные" },
+            { "christmas", "navidad", "giáng sinh", "рождество" },
+            { "evergreen", "abeto", "cây thông", "ёлка" },
+            { "candy cane", "bastón de caramelo", "kẹo gậy", "леденец" },
+            { "snowfall", "nevada", "tuyết rơi", "снегопад" },
+            { "blizzard", "ventisca", "bão tuyết", "метель" },
             { "shadow toggle", "interruptor de sombra", "nút ẩn bóng", "переключатель тени" },
             // buttons and status
             { "credits", "créditos", "giới thiệu", "авторы" },
@@ -3961,23 +3968,27 @@ finally {
 
     constexpr int CLASSIC_THEME_COUNT = 15;
     constexpr int GRADIENT_THEME_COUNT = 16;
-    constexpr int THEME_COUNT = CLASSIC_THEME_COUNT + GRADIENT_THEME_COUNT;
+    constexpr int SEASONAL_THEME_COUNT = 5;
+    constexpr int THEME_COUNT = CLASSIC_THEME_COUNT + GRADIENT_THEME_COUNT + SEASONAL_THEME_COUNT;
     constexpr int THEMES_PER_ROW = 8;
     constexpr int THEME_ROW_COUNT = (THEME_COUNT + THEMES_PER_ROW - 1) / THEMES_PER_ROW;
-    // one strip of colour dots for the classic themes and a second glowing gradient strip below it
+    // one strip of colour dots for the classic themes, a glowing gradient strip below it and the
+    // seasonal strip under that. the hit boxes are exactly one row tall, so they never overlap
     constexpr float SWATCH_PITCH = 37.f;
     constexpr float SWATCH_RADIUS = 7.f;
     constexpr float SWATCH_HIT = 28.f;
+    constexpr float SWATCH_ROW_STEP = 26.f;
     constexpr float SWATCH_X = 132.f;
-    constexpr float SWATCH_Y = 128.f;
+    constexpr float SWATCH_Y = 136.f;
     constexpr float GRADIENT_SWATCH_PITCH = 30.5f;
     constexpr float GRADIENT_SWATCH_RADIUS = 8.5f;
-    constexpr float GRADIENT_SWATCH_Y = 96.f;
+    constexpr float GRADIENT_SWATCH_Y = SWATCH_Y - SWATCH_ROW_STEP;
+    constexpr float SEASONAL_SWATCH_Y = GRADIENT_SWATCH_Y - SWATCH_ROW_STEP;
     // the gradient caption sits to the left of its strip; with sixteen themes the strip
     // runs pitched tighter and starts right after the caption instead of mid-deck
     constexpr float GRADIENT_SWATCH_START_X = CONTENT_X + 84.f;
     constexpr float GRADIENT_CAPTION_WIDTH = 80.f;
-    constexpr float THEME_LABEL_Y = 156.f;
+    constexpr float THEME_LABEL_Y = 161.f;
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
     constexpr float CREDITS_CARD_HEIGHT = 380.f;
@@ -4121,6 +4132,7 @@ finally {
         int text;
         int swatch = 0;
         bool gradient = false;
+        bool snow = false;
     };
 
     UITheme const THEMES[THEME_COUNT] = {
@@ -4159,6 +4171,12 @@ finally {
         { "bubblegum", 0xF472B6, 0x7DD3FC, 0x190B18, 0xFFF0F9, 0, true },
         { "arctic",  0xBAE6FD, 0x38BDF8, 0x0A1626, 0xF0F9FF, 0, true },
         { "carbon",  0xF4F5F8, 0x8B94A3, 0x101114, 0xF4F5F8, 0, true },
+        // seasonal row: gradients too, and snow falls behind the panel's text
+        { "christmas",  0xEF4444, 0x22C55E, 0x170C0D, 0xFFF1EE, 0, true, true },
+        { "evergreen",  0x2FBF71, 0xFACC15, 0x0A1710, 0xEEFBF1, 0, true, true },
+        { "candy cane", 0xFF4D5E, 0xFFF1F2, 0x1C0D11, 0xFFF3F4, 0, true, true },
+        { "snowfall",   0x93C5FD, 0xF0F9FF, 0x0C1626, 0xF3F9FF, 0, true, true },
+        { "blizzard",   0x60A5FA, 0xA5F3FC, 0x0A1020, 0xEAF4FF, 0, true, true },
     };
 
     ccColor3B accentColor() {
@@ -4228,6 +4246,11 @@ finally {
     bool gradientThemeActive() {
         int const index = activeThemeIndex();
         return index >= 0 && THEMES[index].gradient;
+    }
+
+    bool snowThemeActive() {
+        int const index = activeThemeIndex();
+        return index >= 0 && THEMES[index].snow;
     }
 
     ccColor3B gradientAccentColor(float t) {
@@ -5779,6 +5802,13 @@ finally {
         if (index < CLASSIC_THEME_COUNT) {
             return CCPoint(SWATCH_X + static_cast<float>(index) * SWATCH_PITCH, SWATCH_Y);
         }
+        int const seasonalIndex = index - CLASSIC_THEME_COUNT - GRADIENT_THEME_COUNT;
+        if (seasonalIndex >= 0) {
+            return CCPoint(
+                GRADIENT_SWATCH_START_X + static_cast<float>(seasonalIndex) * GRADIENT_SWATCH_PITCH,
+                SEASONAL_SWATCH_Y
+            );
+        }
         int const gradientIndex = std::clamp(index - CLASSIC_THEME_COUNT, 0, GRADIENT_THEME_COUNT - 1);
         return CCPoint(
             GRADIENT_SWATCH_START_X + static_cast<float>(gradientIndex) * GRADIENT_SWATCH_PITCH,
@@ -5790,9 +5820,9 @@ finally {
         CCPoint const center = swatchCenter(index);
         return CCRect(
             center.x - SWATCH_HIT * 0.5f,
-            center.y - SWATCH_HIT * 0.5f,
+            center.y - SWATCH_ROW_STEP * 0.5f,
             SWATCH_HIT,
-            SWATCH_HIT
+            SWATCH_ROW_STEP
         );
     }
 
@@ -6592,10 +6622,10 @@ finally {
             );
             case TF_SWATCHES: return CCRect(
                 SWATCH_X - SWATCH_HIT * 0.5f,
-                GRADIENT_SWATCH_Y - SWATCH_HIT * 0.5f,
+                SEASONAL_SWATCH_Y - SWATCH_HIT * 0.5f,
                 GRADIENT_SWATCH_START_X + static_cast<float>(GRADIENT_THEME_COUNT - 1) * GRADIENT_SWATCH_PITCH
                     + SWATCH_HIT * 0.5f - (SWATCH_X - SWATCH_HIT * 0.5f),
-                SWATCH_Y - GRADIENT_SWATCH_Y + SWATCH_HIT
+                SWATCH_Y - SEASONAL_SWATCH_Y + SWATCH_HIT
             );
             case TF_CONFIG: {
                 auto first = configButtonRect(0);
@@ -6926,6 +6956,19 @@ finally {
         CCLabelBMFont* m_settingsThemeLabels[THEME_COUNT] = {};
         CCDrawNode* m_settingsBar = nullptr;
         CCDrawNode* m_themeSwatches = nullptr;
+        CCLabelBMFont* m_themeSeasonalLabel = nullptr;
+        struct Snowflake {
+            float x;
+            float y;
+            float size;
+            float speed;
+            float phase;
+        };
+        // the flakes outlive the node, so a deck rebuild does not restart the snowfall
+        std::vector<Snowflake> m_snowflakes;
+        CCDrawNode* m_snow = nullptr;
+        float m_snowTime = 0.f;
+        void stepSnow(float dt);
         CCNode* m_modeIconContainer = nullptr;
         std::vector<SimplePlayer*> m_modeIcons;
         std::vector<int>& modeSlots();
@@ -7238,6 +7281,8 @@ finally {
         m_themeCaptionLabel = nullptr;
         m_themeValueLabel = nullptr;
         m_themeGlowLabel = nullptr;
+        m_themeSeasonalLabel = nullptr;
+        m_snow = nullptr;
         for (int index = 0; index < THEME_COUNT; ++index) { m_settingsThemeLabels[index] = nullptr; }
         for (int index = 0; index < SETTINGS_CELL_COUNT; ++index) { m_settingsNameLabels[index] = nullptr; }
         for (int index = 0; index < SETTINGS_CELL_COUNT; ++index) { m_settingsIcons[index] = nullptr; }
@@ -7394,6 +7439,13 @@ finally {
             );
         }
         glass::notePainted(frostedShell, glass::hasBackdrop());
+
+        if (snowThemeActive()) {
+            // over the cards and under every label and icon, which start at 3
+            m_snow = makeDrawNode();
+            m_deck->addChild(m_snow, 2);
+            stepSnow(0.f);
+        }
 
         m_tabBar = makeDrawNode();
         m_deck->addChild(m_tabBar, 2);
@@ -7758,6 +7810,13 @@ finally {
             glowLabel->setPosition(CCPoint(CONTENT_X, GRADIENT_SWATCH_Y));
             m_deck->addChild(glowLabel, 3);
             m_themeGlowLabel = glowLabel;
+        }
+        if (auto* seasonalLabel = makeLabel(tr("seasonal"), true, SETTINGS_CAPTION_SCALE, faintTextColor())) {
+            fitLabelToWidth(seasonalLabel, GRADIENT_CAPTION_WIDTH - 12.f);
+            seasonalLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+            seasonalLabel->setPosition(CCPoint(CONTENT_X, SEASONAL_SWATCH_Y));
+            m_deck->addChild(seasonalLabel, 3);
+            m_themeSeasonalLabel = seasonalLabel;
         }
         if (isMobileHost()) {
             if (auto* shadowValue = makeLabel("", false, SETTINGS_VALUE_SCALE, accentColor())) {
@@ -8817,6 +8876,7 @@ finally {
         if (m_themeCaptionLabel) { m_themeCaptionLabel->setVisible(showSettings); }
         if (m_themeValueLabel) { m_themeValueLabel->setVisible(showSettings); }
         if (m_themeGlowLabel) { m_themeGlowLabel->setVisible(showSettings); }
+        if (m_themeSeasonalLabel) { m_themeSeasonalLabel->setVisible(showSettings); }
         if (m_modeIconContainer) { m_modeIconContainer->setVisible(showSettings); }
         if (m_importButton) { m_importButton->setVisible(showSettings); }
         if (m_exportButton) { m_exportButton->setVisible(showSettings); }
@@ -11073,11 +11133,68 @@ finally {
         drawCurvedRect(m_tabBar, CCRect(CONTENT_X, SETTINGS_HEADER_Y - 9.f, 3.f, 18.f), 1.5f, color4(accentColor(), 255), color4(0, 0, 0, 0), 0.f);
     }
 
+    void AfterflowOverlay::stepSnow(float dt) {
+        if (!m_snow) {
+            return;
+        }
+        constexpr int FLAKE_COUNT = 56;
+        // flakes fade in and out near the edges instead of being clipped by the panel
+        constexpr float EDGE = 26.f;
+        constexpr float TURN = 6.2831853f;
+        auto fraction = [](float value) { return value - std::floor(value); };
+        if (m_snowflakes.empty()) {
+            for (int index = 0; index < FLAKE_COUNT; ++index) {
+                float const seed = static_cast<float>(index) + 1.f;
+                float const depth = fraction(seed * 0.7549f); // near flakes are larger and faster
+                m_snowflakes.push_back({
+                    fraction(seed * 0.6180f) * DECK_WIDTH,
+                    fraction(seed * 0.4142f) * DECK_HEIGHT,
+                    1.1f + depth * 2.3f,
+                    18.f + depth * 30.f,
+                    fraction(seed * 0.3247f) * TURN,
+                });
+            }
+        }
+        m_snowTime = std::fmod(m_snowTime + dt, TURN * 100.f);
+        m_snow->clear();
+        for (auto& flake : m_snowflakes) {
+            flake.y -= flake.speed * dt;
+            if (flake.y < 0.f) {
+                flake.y += DECK_HEIGHT;
+                flake.x = fraction(flake.x / DECK_WIDTH + 0.381f) * DECK_WIDTH;
+            }
+            CCPoint const center(flake.x + std::sin(m_snowTime * 0.8f + flake.phase) * 10.f, flake.y);
+            float const edge = std::min({ center.x, DECK_WIDTH - center.x, center.y, DECK_HEIGHT - center.y });
+            float const visible = std::clamp((edge - 4.f) / EDGE, 0.f, 1.f);
+            int const alpha = static_cast<int>((70.f + flake.size * 26.f) * visible);
+            if (alpha <= 2) {
+                continue;
+            }
+            if (flake.size < 2.8f) {
+                m_snow->drawCircle(center, flake.size, color4(255, 255, 255, alpha), 0.f, color4(0, 0, 0, 0), 12);
+                continue;
+            }
+            // the nearest flakes are close enough to show their six arms, slowly turning
+            float const reach = flake.size * 1.9f;
+            for (int arm = 0; arm < 3; ++arm) {
+                float const angle = flake.phase + m_snowTime * 0.5f + static_cast<float>(arm) * TURN / 6.f;
+                CCPoint const tip(std::cos(angle) * reach, std::sin(angle) * reach);
+                m_snow->drawSegment(
+                    CCPoint(center.x - tip.x, center.y - tip.y),
+                    CCPoint(center.x + tip.x, center.y + tip.y),
+                    0.6f,
+                    color4(255, 255, 255, alpha)
+                );
+            }
+        }
+    }
+
     void AfterflowOverlay::animTick(float dt) {
         if (!m_isOpen) {
             return;
         }
         dt = std::min(dt, 0.05f);
+        stepSnow(dt);
 
         if (getUIGlass()) {
             // the panel is open all the time in this tick, so a build that failed once (the
