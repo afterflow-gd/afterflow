@@ -12013,6 +12013,19 @@ finally {
         if (ghostPlayer->m_spiderSprite) ghostPlayer->m_spiderSprite->setVisible(false);
     }
 
+    // copyAttributes and update both reach PlayerObject::setPosition, which
+    // dereferences the art sprites and the trail: try to create whatever is
+    // missing and report whether the ghost is now safe to drive
+    bool ensureGhostReady(PlayerObject* ghostPlayer) {
+        if (!ghostPlayer) {
+            return false;
+        }
+        ensureGhostArt(ghostPlayer);
+        ensureGhostTrails(ghostPlayer);
+        return ghostArtReady(ghostPlayer) && ghostPlayer->m_regularTrail
+            && ghostPlayer->m_shipStreak && ghostPlayer->m_waveTrail;
+    }
+
     void setGhostPosition(PlayerObject* ghostPlayer, CCPoint const& position) {
         if (!ghostPlayer) {
             return;
@@ -12207,9 +12220,10 @@ finally {
         }
     }
 
-    void copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
-        ensureGhostArt(ghostPlayer);
-        ensureGhostTrails(ghostPlayer);
+    bool copyState(PlayerObject* ghostPlayer, PlayerObject* realPlayer) {
+        if (!ensureGhostReady(ghostPlayer)) {
+            return false;
+        }
         ghostPlayer->CCNode::setVisible(false);
         ghostPlayer->resetTouchedRings(true);
         // keep the ghost's own retain-owned members across the copy: in
@@ -12342,7 +12356,7 @@ finally {
         // return must not leave the copyAttributes-aliased pointer in place
         ghostPlayer->m_pendingCheckpoint = nullptr;
         if (!state.fullSimulationState) {
-            return;
+            return true;
         }
 
         ghostPlayer->m_isShip = realPlayer->m_isShip;
@@ -12500,6 +12514,7 @@ finally {
         ghostPlayer->m_stateNoAutoJump = realPlayer->m_stateNoAutoJump;
         ghostPlayer->m_stateScale = realPlayer->m_stateScale;
         ghostPlayer->m_stateNoWallPush = realPlayer->m_stateNoWallPush;
+        return true;
     }
 
     InputKind kindOf(PlayerObject* playerObject) {
@@ -12698,9 +12713,9 @@ finally {
             state.realRectanglePlayer1 = player1->getObjectRect();
             state.realRectanglePlayer2 = isSecondPlayer ? player2->getObjectRect() : state.realRectanglePlayer1;
         }
-        copyState(state.ghostPlayer1, player1);
-        if (isSecondPlayer) {
-            copyState(state.ghostPlayer2, player2);
+        if (!copyState(state.ghostPlayer1, player1) || (isSecondPlayer && !copyState(state.ghostPlayer2, player2))) {
+            *simulationEnd = SimEnd::StopSearch;
+            return -1;
         }
         state.isHeld1 = state.isHeld2 = state.hasAppliedInput;
         state.isAuto1 = state.isAuto2 = false;
@@ -13062,7 +13077,11 @@ finally {
                 (*ghostSlot)->m_particleSystems->removeAllObjects();
             }
         }
-        copyState(*ghostSlot, realPlayer);
+        if (!copyState(*ghostSlot, realPlayer)) {
+            // callers treat null as "no preview"; the slot keeps ownership
+            (*ghostSlot)->CCNode::setVisible(false);
+            return nullptr;
+        }
         (*ghostSlot)->unscheduleUpdate();
         (*ghostSlot)->stopAllActions();
         (*ghostSlot)->CCNode::setVisible(true);
@@ -13853,6 +13872,12 @@ finally {
 
         bool hasShip = player1 && (player1->m_isShip || (player2 && player2->m_isShip));
         if (!player1 || player1->m_isDead || (hasShip && !state.shipBufferEnabled)) {
+            resetPending();
+            state.hasAppliedInput = isDown;
+            return false;
+        }
+
+        if (!ensureGhostReady(state.ghostPlayer1) || (player2 && !ensureGhostReady(state.ghostPlayer2))) {
             resetPending();
             state.hasAppliedInput = isDown;
             return false;

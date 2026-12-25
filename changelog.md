@@ -1,3 +1,8 @@
+# v2.30.0
+- **Version jumps to 2.30.0 so 2.29.x installs are offered updates again.** 2.29.x compares as newer than 2.3.x, so those installs were never told to update.
+- Buffering is skipped, and the click plays raw, if a simulation ghost is missing its sprites or trails.
+- Bumped version to `2.30.0`.
+
 # v2.3.15
 - **Android level-entry/respawn crash actually fixed.** 2.3.14 deferred ghost creation, but creation still built ghosts with suppressed streak setup, so other mods' `PlayerObject::init` wrappers (QoLMod's LongerStreak) dereferenced null trail fields right after ghost creation — entry crashed a few frames in, and every death-respawn crashed the same way (pausing before the first ticks aged the deferral past the dangerous window, which is why that workaround helped). Ghost construction now runs vanilla streak setup so trails exist from the start, deferred creation only fires after the entry/respawn settles for a couple of update ticks, and creation is hard-blocked inside init/resetLevel chains (the player-update fallback could otherwise fire mid-reset while the real players were being rebuilt).
 - Bumped version to `2.3.15`.
