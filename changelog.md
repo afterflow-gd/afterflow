@@ -1,3 +1,12 @@
+# v2.30.10
+## Fixed
+- Buffering stopped after you paused a level or opened the Afterflow menu, and only came back on the next attempt. It now comes back right after you resume.
+- A click that already hits its orb and leaves time for the next click is no longer held back to look for a safer moment.
+- An early orb click stays down until its orb fires, even if you let go sooner (cube and ball).
+
+## Changed
+- Fewer gradient themes: ember, prism, cosmic, jade, bubblegum and arctic can no longer be picked. If you use one of them, you keep it until you choose another.
+
 # v2.30.9
 ## Fixed
 - Orb clicks that did not register: an early click waits for its orb as long as the stage allows again. Since v2.30.4 it was cut off at the window on the Orbs page.

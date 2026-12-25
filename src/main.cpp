@@ -131,6 +131,8 @@ namespace {
     constexpr int MAX_SIMS_PER_CLICK = 200;
     // how much longer an orb press has to live to be delayed for it: 24 ticks are 0.1 seconds
     constexpr int ORB_SAVE_MIN_GAIN_TICKS = 24;
+    // an orb click that lives this long after its orb (0.2 seconds) is good as it is
+    constexpr int ORB_PLAYABLE_TICKS = 48;
     constexpr int SHIP_RECOVERY_TICKS[] = { 8, 16, 24 };
     constexpr int UFO_REFLAP_TICKS[] = { 6, 12, 18 };
 
@@ -631,6 +633,9 @@ namespace {
         // init-time PlayerObject hooks on half-initialized state (Mega Hack's
         // setupStreak handler crashed level entry this way)
         bool ghostsPendingCreate = false;
+        // the level whose ghosts went away in its onExit. pausing runs onExit too, so when that
+        // level updates again it needs new ones
+        PlayLayer* ghostsLostOnExit = nullptr;
         // update ticks since creation was deferred: ghosts are only built after
         // the level/respawn has settled for a couple of frames (creating on the
         // very first update still landed inside other mods' entry/respawn
@@ -772,6 +777,16 @@ namespace {
         RingObject* intendedOrbObject = nullptr;
         RingObject* pressOrbRingObject = nullptr;
         int pressOrbTick = -1;
+        // when the simulated press really fired an orb while still in the air, -1 if it did not
+        int pressOrbFiredTick = -1;
+        bool hasLandedSincePress = false;
+        // the orb a press played right away would fire if the button stayed down, and when
+        RingObject* heldOrbObject = nullptr;
+        int heldOrbTick = -1;
+        // that press also lives long enough after the orb for the next click
+        bool isHeldOrbPlayable = false;
+        // the button is being kept down for an orb after a press that was played right away
+        bool isHoldingForOrb = false;
         int inputTickIndex = 0;
         std::vector<ProbeOrb> probeOrbCandidates;
         bool isProbing = false;
@@ -3922,6 +3937,7 @@ finally {
         state.releaseShiftTicks = 0;
         state.orbHoldFloorTicks = -1;
         state.orbPressDeliveredTick = -1;
+        state.isHoldingForOrb = false;
         state.orbAlignedHoldTicks = -1;
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
@@ -4170,9 +4186,11 @@ finally {
     constexpr float DISMISS_HEIGHT = 34.f;
 
     constexpr int CLASSIC_THEME_COUNT = 15;
-    constexpr int GRADIENT_THEME_COUNT = 16;
+    constexpr int GRADIENT_THEME_COUNT = 10;
     constexpr int SEASONAL_THEME_COUNT = 5;
     constexpr int THEME_COUNT = CLASSIC_THEME_COUNT + GRADIENT_THEME_COUNT + SEASONAL_THEME_COUNT;
+    // no longer offered, but still known, so a panel that uses one keeps its gradient and name
+    constexpr int RETIRED_THEME_COUNT = 6;
     constexpr int THEMES_PER_ROW = 8;
     constexpr int THEME_ROW_COUNT = (THEME_COUNT + THEMES_PER_ROW - 1) / THEMES_PER_ROW;
     // one strip of colour dots for the classic themes, a glowing gradient strip below it and the
@@ -4183,14 +4201,16 @@ finally {
     constexpr float SWATCH_ROW_STEP = 26.f;
     constexpr float SWATCH_X = 132.f;
     constexpr float SWATCH_Y = 136.f;
-    constexpr float GRADIENT_SWATCH_PITCH = 30.5f;
     constexpr float GRADIENT_SWATCH_RADIUS = 8.5f;
     constexpr float GRADIENT_SWATCH_Y = SWATCH_Y - SWATCH_ROW_STEP;
     constexpr float SEASONAL_SWATCH_Y = GRADIENT_SWATCH_Y - SWATCH_ROW_STEP;
-    // the gradient caption sits to the left of its strip; with sixteen themes the strip
-    // runs pitched tighter and starts right after the caption instead of mid-deck
+    // the gradient caption sits to the left of its strip, which runs from there to the end of
+    // the classic strip above it. the seasonal strip shares its columns
     constexpr float GRADIENT_SWATCH_START_X = CONTENT_X + 84.f;
     constexpr float GRADIENT_CAPTION_WIDTH = 80.f;
+    constexpr float GRADIENT_SWATCH_PITCH =
+        (SWATCH_X + SWATCH_PITCH * static_cast<float>(CLASSIC_THEME_COUNT - 1) - GRADIENT_SWATCH_START_X)
+        / static_cast<float>(GRADIENT_THEME_COUNT - 1);
     constexpr float THEME_LABEL_Y = 161.f;
 
     constexpr float CREDITS_CARD_WIDTH = 452.f;
@@ -4339,7 +4359,7 @@ finally {
         bool snow = false;
     };
 
-    UITheme const THEMES[THEME_COUNT] = {
+    UITheme const THEMES[THEME_COUNT + RETIRED_THEME_COUNT] = {
         { "violet",  0x7C4DFF, 0xB79CFF, 0x16161A, 0xE8E9EE },
         { "ocean",   0x3BA3FF, 0x8FD0FF, 0x121820, 0xE6EDF5 },
         { "mint",    0x34D399, 0x8EE8C4, 0x101A17, 0xE4F2EC },
@@ -4364,16 +4384,10 @@ finally {
         { "neon",    0xFF5C8A, 0x38BDF8, 0x130C1A, 0xFFF0F6, 0, true },
         { "solar",   0xFFB21E, 0xFF4D3D, 0x1A1008, 0xFFF4DE, 0, true },
         { "lagoon",  0x22D3EE, 0x3B82F6, 0x07131F, 0xE6F7FF, 0, true },
-        { "ember",   0xFB923C, 0xF43F5E, 0x1A0B09, 0xFFEEE4, 0, true },
-        { "prism",   0x34D399, 0x38BDF8, 0x0A1613, 0xECFFF5, 0, true },
-        { "cosmic",  0x818CF8, 0xF472B6, 0x0C0E24, 0xEEF0FF, 0, true },
         { "toxic",   0xA3E635, 0x2DD4BF, 0x0C170D, 0xF1FBDD, 0, true },
         { "candy",   0xF472B6, 0xFBBF24, 0x1A0F17, 0xFFF0F7, 0, true },
-        { "jade",    0x10B981, 0xA3E635, 0x0B1712, 0xECFFF5, 0, true },
         { "gold",    0xFBBF24, 0xFDE68A, 0x191104, 0xFFF7E0, 0, true },
         { "dusk",    0x818CF8, 0xFB923C, 0x141126, 0xF2F0FF, 0, true },
-        { "bubblegum", 0xF472B6, 0x7DD3FC, 0x190B18, 0xFFF0F9, 0, true },
-        { "arctic",  0xBAE6FD, 0x38BDF8, 0x0A1626, 0xF0F9FF, 0, true },
         { "carbon",  0xF4F5F8, 0x8B94A3, 0x101114, 0xF4F5F8, 0, true },
         // seasonal row: gradients too, and snow falls behind the panel's text
         { "christmas",  0xEF4444, 0x22C55E, 0x170C0D, 0xFFF1EE, 0, true, true },
@@ -4381,6 +4395,13 @@ finally {
         { "candy cane", 0xFF4D5E, 0xFFF1F2, 0x1C0D11, 0xFFF3F4, 0, true, true },
         { "snowfall",   0x93C5FD, 0xF0F9FF, 0x0C1626, 0xF3F9FF, 0, true, true },
         { "blizzard",   0x60A5FA, 0xA5F3FC, 0x0A1020, 0xEAF4FF, 0, true, true },
+        // retired: each was close to another gradient or seasonal theme
+        { "ember",   0xFB923C, 0xF43F5E, 0x1A0B09, 0xFFEEE4, 0, true },
+        { "prism",   0x34D399, 0x38BDF8, 0x0A1613, 0xECFFF5, 0, true },
+        { "cosmic",  0x818CF8, 0xF472B6, 0x0C0E24, 0xEEF0FF, 0, true },
+        { "jade",    0x10B981, 0xA3E635, 0x0B1712, 0xECFFF5, 0, true },
+        { "bubblegum", 0xF472B6, 0x7DD3FC, 0x190B18, 0xFFF0F9, 0, true },
+        { "arctic",  0xBAE6FD, 0x38BDF8, 0x0A1626, 0xF0F9FF, 0, true },
     };
 
     ccColor3B accentColor() {
@@ -4439,7 +4460,7 @@ finally {
     }
 
     int activeThemeIndex() {
-        for (int index = 0; index < THEME_COUNT; ++index) {
+        for (int index = 0; index < THEME_COUNT + RETIRED_THEME_COUNT; ++index) {
             if (themeMatchesColors(THEMES[index])) {
                 return index;
             }
@@ -12149,7 +12170,7 @@ finally {
         m_configStatusLabel->stopAllActions();
         m_configStatusLabel->setString(uiText(text).c_str());
         m_configStatusLabel->setScale(SETTINGS_NAME_SCALE * getUIFontScale());
-        fitLabelToWidth(m_configStatusLabel, 300.f);
+        fitLabelToWidth(m_configStatusLabel, 250.f);
         m_configStatusLabel->setColor(ok ? accentColor() : warningColor());
         m_configStatusLabel->setOpacity(255);
         m_configStatusLabel->runAction(CCSequence::create(
@@ -13541,6 +13562,8 @@ finally {
         state.orbCloseDistanceSquared = 0.f;
         state.pressOrbRingObject = nullptr;
         state.pressOrbTick = -1;
+        state.pressOrbFiredTick = -1;
+        state.hasLandedSincePress = false;
         state.inputTickIndex = delayTicks;
         if (!gameLayer || !state.ghostPlayer1 || !player1) {
             *simulationEnd = SimEnd::StopSearch;
@@ -13698,6 +13721,9 @@ finally {
             if (currentTick < delayTicks) {
                 continue;
             }
+            if (state.ghostPlayer1->m_isOnGround) {
+                state.hasLandedSincePress = true;
+            }
             ++survivedTicks;
             if (survivedTicks >= stopAtTick) {
                 break;
@@ -13810,6 +13836,29 @@ finally {
         }
     }
 
+    // touching an orb with the button down is not enough: a press that was already used up by a
+    // jump does not fire it. the orb hooks call this once the orb has really done something
+    void notePressFiredOrb(GameObject* ringObject, bool isHeld) {
+        if (isHeld && !state.hasLandedSincePress && state.pressOrbFiredTick < 0
+            && state.simulationTick >= state.inputTickIndex && ringObject == state.pressOrbRingObject) {
+            state.pressOrbFiredTick = state.simulationTick;
+        }
+    }
+
+    // an early press that reaches its orb only while the button is down. the player may let go
+    // before that, so the release is held back until the orb has fired
+    void holdPressUntilOrb() {
+        if (state.heldOrbTick < 0) {
+            return;
+        }
+        state.orbHoldFloorTicks = state.heldOrbTick + st(4);
+        state.orbPressDeliveredTick = currentTick;
+        state.isHoldingForOrb = true;
+        if (state.heldOrbTick > 1) {
+            say("orb hold: the click stays down for the orb {}t ahead", state.heldOrbTick);
+        }
+    }
+
     double clickMs() {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clickStartTime).count();
     }
@@ -13862,6 +13911,11 @@ finally {
         RingObject* currentRing = state.pressOrbRingObject;
         bool currentUsesOrb = currentRing != nullptr;
         bool const isCurrentPressGood = currentUsesOrb && currentResult >= horizonTicks;
+        if (state.pressOrbFiredTick >= 0 && state.pressOrbFiredTick <= stageDelayTicks && orbRingEnabled(currentRing)) {
+            state.heldOrbObject = currentRing;
+            state.heldOrbTick = state.pressOrbFiredTick;
+            state.isHeldOrbPlayable = currentResult >= std::min(horizonTicks, state.heldOrbTick + st(ORB_PLAYABLE_TICKS));
+        }
 
         if (!isCurrentPressGood && learnedDelay > 0 && learnedDelay <= stageDelayTicks) {
             int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
@@ -13965,7 +14019,9 @@ finally {
                 if (simulationEnd == SimEnd::StopSearch) {
                     break;
                 }
-                if (!isTimingOrbUsed || timingResult < std::min(horizonTicks, currentResult + st(6)) || timingResult <= timingBestResult) {
+                // a press that already works is only moved for a delay that is safe all the way
+                int const neededResult = state.isHeldOrbPlayable ? horizonTicks : std::min(horizonTicks, currentResult + st(6));
+                if (!isTimingOrbUsed || timingResult < neededResult || timingResult <= timingBestResult) {
                     continue;
                 }
                 timingBestResult = timingResult;
@@ -14479,6 +14535,18 @@ finally {
 
         bool hasUfo = player1->m_isBird || (player2 && player2->m_isBird);
         bool hasSwing = player1->m_isSwing || (player2 && player2->m_isSwing);
+        if (isDown && state.isHoldingForOrb) {
+            // a new click while the last one is still held for its orb: let go now and judge the
+            // new click by itself instead of lining it up behind the hold
+            state.isHoldingForOrb = false;
+            state.orbHoldFloorTicks = -1;
+            state.orbPressDeliveredTick = -1;
+            if (state.queuedInputs.size() == 1 && !state.queuedInputs.front().isDown) {
+                state.queuedInputs.clear();
+                state.inputShiftTicks = 0;
+                sendButton(playLayer, false);
+            }
+        }
         if (!state.queuedInputs.empty()) {
             int afterTicks = state.queuedInputs.back().ticksRemaining;
             int delayTicks = state.inputShiftTicks - earlyTicks;
@@ -14555,6 +14623,9 @@ finally {
         }
 
         bool isGrounded = player1->m_isOnGround && (!player2 || player2->m_isOnGround);
+        state.heldOrbObject = nullptr;
+        state.heldOrbTick = -1;
+        state.isHeldOrbPlayable = false;
         if (isDown && !hasWave && !hasShip && state.orbAlignEnabled && state.smartEnabled && (!isGrounded || state.orbAlignToGround || isOrbUnderClick)) {
             int orbLandingTick = 0;
             int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, maxDelayTicks, &orbLandingTick, isGrounded && !state.orbAlignToGround);
@@ -14567,6 +14638,18 @@ finally {
                 state.orbPressDeliveredTick = -1;
                 return true;
             }
+        }
+        // only the cube and the ball: in the other modes a press in the air does something itself
+        if (hasFlyer || hasAnyRobot || player1->m_isSpider || (player2 && player2->m_isSpider)) {
+            state.heldOrbObject = nullptr;
+            state.heldOrbTick = -1;
+        }
+        // the click takes its orb and leaves time for the next one: it is played right away. a
+        // longer search could find a delay that lives longer, but the click would feel lost
+        if (state.heldOrbTick >= 0 && state.isHeldOrbPlayable) {
+            holdPressUntilOrb();
+            state.hasAppliedInput = isDown;
+            return false;
         }
 
         SimEnd simulationEnd;
@@ -14589,12 +14672,14 @@ finally {
 
         std::string tickTagText = midTickFraction > 0.f ? fmt::format(" @{:.2f}", midTickFraction) : std::string();
         if (baseDelay >= horizonTicks) {
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
 
         bool isGroundPress = isDown && !hasFlyer && !hasAnyRobot && !hasSpider && !hasWave;
         if (isGroundPress && state.lateCrashTicks > 0 && baseDelay >= st(state.lateCrashTicks) && state.hasBaseTouchedDown) {
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
@@ -14637,6 +14722,7 @@ finally {
         if (savedTick <= 0) {
             say("no save: {}{} dies in {}t (max {}t, best +{}t -> {}t of {})", isDown ? "press" : "release", tickTagText, baseDelay, maxDelayTicks,
                 debugBestDelay, debugBestResult, horizonTicks);
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
@@ -14665,18 +14751,17 @@ finally {
         }
 
         // a click that takes an orb when it is played right away was meant for that orb. a delay
-        // that survives by going past the orb would make the click look like it never registered
-        if (isDown && !hasWave && !hasShip && (!isGrounded || isOrbUnderClick)) {
+        // that survives by going past the orb would make the click look like it never registered.
+        // both runs keep the button down, because the player may do that too
+        if (state.heldOrbTick >= 0) {
             SimEnd orbCheckEnd;
-            simulate(playLayer, player1, player2, isDual, 0, true, horizonTicks, releaseAfterTicks, horizonTicks, &orbCheckEnd);
-            if (RingObject* clickedRing = state.pressOrbRingObject; clickedRing && orbCheckEnd == SimEnd::Ok) {
-                int const orbCheckTicks = std::max(state.pressOrbTick, 0) + st(8);
-                simulate(playLayer, player1, player2, isDual, savedTick, true, orbCheckTicks, releaseAfterTicks, orbCheckTicks, &orbCheckEnd);
-                if (state.pressOrbRingObject != clickedRing) {
-                    say("orb click kept: +{}t would have skipped the orb", savedTick);
-                    state.hasAppliedInput = isDown;
-                    return false;
-                }
+            int const orbCheckTicks = state.heldOrbTick + st(8);
+            simulate(playLayer, player1, player2, isDual, savedTick, true, orbCheckTicks, -1, orbCheckTicks, &orbCheckEnd);
+            if (state.pressOrbRingObject != state.heldOrbObject || state.pressOrbFiredTick < 0) {
+                say("orb click kept: +{}t would have skipped the orb", savedTick);
+                holdPressUntilOrb();
+                state.hasAppliedInput = isDown;
+                return false;
             }
         }
 
@@ -15056,9 +15141,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         }
         g_inEditor = false;
         dropGhosts();
+        state.ghostsLostOnExit = nullptr;
         readSettings();
         applyStage();
-        // defer ghost creation to the first PlayLayer::update (see
+        // defer ghost creation to the first player updates (see
         // ghostsPendingCreate): by then the whole init hook chain has
         // returned and other mods' per-level state exists
         state.ghostOwner = this;
@@ -15077,21 +15163,6 @@ class $modify(BufPlayLayer, PlayLayer) {
         return true;
     }
 
-    void update(float deltaTime) {
-        // age the deferral here (runs before the vanilla update every frame);
-        // build only once the entry/respawn has settled for a couple of ticks
-        if (state.ghostsPendingCreate && state.ghostOwner == this && !state.isSimulating && g_ghostCreateGuardDepth == 0) {
-            if (++state.ghostsPendingAge >= 2) {
-                state.ghostsPendingCreate = false;
-                state.ghostsPendingAge = 0;
-                if (createGhostPair(this)) {
-                    say("buffer ready | {} | {} cycles", stageText(), stageKey());
-                }
-            }
-        }
-        PlayLayer::update(deltaTime);
-    }
-
     void onQuit() {
         resetPending();
         dropGhosts(true, this);
@@ -15106,6 +15177,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         // keyed to this owner: the second (cleanup) onExit must not drop a
         // fast-re-entered next level's ghosts - see dropGhosts
         dropGhosts(true, this);
+        state.ghostsLostOnExit = this;
         PlayLayer::onExit();
     }
 
@@ -15725,15 +15797,21 @@ class $modify(BufPlayerObject, PlayerObject) {
             return;
         }
         auto* gameLayer = GameManager::get()->m_playLayer;
-        // fallback for layers whose update does not pass through
-        // PlayLayer::update (editor playtest): PlayerObject::update always
-        // runs, and creation here is still outside every init hook chain
+        if (gameLayer && state.ghostsLostOnExit == gameLayer && !gameLayer->m_isPaused && this == gameLayer->m_player1) {
+            // back from the pause menu or the panel: without this every click plays raw until
+            // the next attempt
+            state.ghostsLostOnExit = nullptr;
+            if (!state.ghostPlayer1 && !state.ghostsPendingCreate) {
+                state.ghostOwner = gameLayer;
+                state.ghostsPendingCreate = true;
+                state.ghostsPendingAge = 0;
+            }
+        }
+        // the ghosts are built here: the game has no PlayLayer::update to hook, and this is
+        // still outside every init hook chain
         if (state.ghostsPendingCreate && gameLayer && state.ghostOwner == gameLayer && !gameLayer->m_isPaused
             && g_ghostCreateGuardDepth == 0 && this == gameLayer->m_player1) {
-            // editor layers never pass through BufPlayLayer::update, so age the
-            // deferral here too; the higher threshold keeps normal layers (where
-            // BufPlayLayer::update already aged this same frame) creating from
-            // that earlier, safer call site instead of mid player-update
+            // give the entry, respawn or resume a few ticks to settle first
             if (++state.ghostsPendingAge >= 4) {
                 state.ghostsPendingCreate = false;
                 state.ghostsPendingAge = 0;
@@ -15987,6 +16065,7 @@ class $modify(BufPlayerObject, PlayerObject) {
                     state.pressOrbRingObject = ringObject;
                     state.pressOrbTick = state.simulationTick;
                 }
+                notePressFiredOrb(ringObject, isHeld);
             }
             return;
         }
@@ -16013,6 +16092,7 @@ class $modify(BufPlayerObject, PlayerObject) {
                 state.pressOrbRingObject = dashRing;
                 state.pressOrbTick = state.simulationTick;
             }
+            notePressFiredOrb(dashRing, isHeld);
         }
         PlayerObject::startDashing(dashRing);
     }
