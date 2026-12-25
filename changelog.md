@@ -1,3 +1,11 @@
+# v2.30.8
+## Added
+- Geode mod list switch in settings: hides Afterflow from Geode's mod list while it keeps working. Tap it again to bring it back.
+- Afterflow only hides while you have a way to open its menu, so you can always turn it back on.
+
+## Changed
+- The buttons at the bottom of settings now fill the full width and line up with the rows above.
+
 # v2.30.7
 ## Added
 - Update button in settings: checks for a new version right away and tells you if you are up to date.

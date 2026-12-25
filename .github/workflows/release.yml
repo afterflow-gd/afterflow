@@ -105,15 +105,11 @@ jobs:
             echo "# Afterflow V${tag#v}"
             echo ""
             echo "## Added"
-            echo "+ Update button in settings: checks for a new version right away and tells you if you are up to date."
-            echo "+ The update alert can also show inside a level when you press the button, but never while you are playing."
+            echo "+ Geode mod list switch in settings: hides Afterflow from Geode's mod list while it keeps working. Tap it again to bring it back."
+            echo "+ Afterflow only hides while you have a way to open its menu, so you can always turn it back on."
             echo ""
             echo "## Changed"
-            echo "* Status messages in settings, like exported to clipboard, now show to the right of the seasonal themes."
-            echo "* Each step of an update check gives up after 15 seconds."
-            echo ""
-            echo "## Fixed"
-            echo "* On PC, closing a popup while the Afterflow menu was open could leave the menu ignoring clicks."
+            echo "* The buttons at the bottom of settings now fill the full width and line up with the rows above."
           } > notes.md
           cat notes.md
 

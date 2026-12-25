@@ -1323,6 +1323,15 @@ namespace {
             { "snowfall", "nevada", "tuyết rơi", "снегопад" },
             { "blizzard", "ventisca", "bão tuyết", "метель" },
             { "shadow toggle", "interruptor de sombra", "nút ẩn bóng", "переключатель тени" },
+            // geode mod list switch
+            { "geode mod list", "lista de mods de geode", "danh sách mod geode", "список модов geode" },
+            { "shown", "visible", "hiện", "виден" },
+            { "hidden", "oculto", "ẩn", "скрыт" },
+            { "hidden from the mod list", "oculto de la lista de mods", "đã ẩn khỏi danh sách mod", "скрыт из списка модов" },
+            { "afterflow keeps working. to show it again, open this panel with {0} and tap geode mod list in settings.", "afterflow sigue funcionando. para mostrarlo de nuevo, abre este panel con {0} y toca lista de mods de geode en ajustes.", "afterflow vẫn hoạt động. để hiện lại, mở bảng này bằng {0} và chạm danh sách mod geode trong cài đặt.", "afterflow продолжает работать. чтобы вернуть его, откройте эту панель через {0} и нажмите список модов geode в настройках." },
+            { "the afterflow button", "el botón de afterflow", "nút afterflow", "кнопку afterflow" },
+            { "set a panel key first", "asigna antes una tecla", "hãy đặt phím mở bảng", "сначала задайте клавишу" },
+            { "turn on a panel button first", "activa antes un botón", "hãy bật nút mở bảng", "сначала включите кнопку" },
             // buttons and status
             { "credits", "créditos", "giới thiệu", "авторы" },
             { "import", "importar", "nhập", "импорт" },
@@ -2451,6 +2460,152 @@ finally {
             character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
         }
         return text;
+    }
+
+    // a hidden afterflow can only be brought back from its own panel, so it is never hidden while
+    // there is no way to open that panel
+    bool canOpenPanel() {
+        if (isMobileHost()) {
+            return !mobileShadowToggleEnabled() && (showGameFloatingButton() || showPauseFloatingButton());
+        }
+        return !Mod::get()->getSettingValue<std::vector<Keybind>>(KEYBIND_TERMINAL).empty();
+    }
+
+    constexpr char const* HIDE_FROM_MOD_LIST = "hide-from-mod-list";
+
+    bool wantsHiddenFromModList() {
+        return Mod::get()->getSavedValue<bool>(HIDE_FROM_MOD_LIST, false);
+    }
+
+    bool isHiddenFromModList() {
+        return wantsHiddenFromModList() && canOpenPanel();
+    }
+
+    // lays geode's list out again after a row left it, with the top of the list staying in place
+    void relayoutModList(ScrollLayer* scroll) {
+        auto* content = scroll->m_contentLayer;
+        float const view = scroll->getContentHeight();
+        float const fromTop = content->getPositionY() + content->getContentHeight() - view;
+        content->updateLayout();
+        // geode keeps the content at least as tall as the view, with the rows at its top
+        float const missing = view - content->getContentHeight();
+        if (missing > 0.f) {
+            content->setContentHeight(view);
+            for (auto* child : CCArrayExt<CCNode*>(content->getChildren())) {
+                child->setPositionY(child->getPositionY() + missing);
+            }
+        }
+        float const lowest = view - content->getContentHeight();
+        content->setPositionY(std::clamp(lowest + fromTop, lowest, 0.f));
+    }
+
+    // true when two rows of the list view are further apart than the list ever puts them
+    bool modListHasGap(CCNode* content) {
+        CCNode* above = nullptr;
+        for (auto* row : CCArrayExt<CCNode*>(content->getChildren())) {
+            if (above) {
+                float const space = above->getPositionY() - row->getPositionY()
+                    - (above->getScaledContentHeight() + row->getScaledContentHeight()) * 0.5f;
+                if (space > 10.f) {
+                    return true;
+                }
+            }
+            above = row;
+        }
+        return false;
+    }
+
+    // sits in geode's mod list and keeps afterflow's entry out of it. geode fills, sorts and lays
+    // out the list whenever it likes and resets the visibility of every row when it scrolls, so
+    // this looks at the list itself on every frame instead of relying on one moment
+    class ModListGuard : public CCNode {
+    public:
+        static void attach(CCNode* list) {
+            if (list->getChildByID("mod-list-guard"_spr)) {
+                return;
+            }
+            auto* guard = new ModListGuard();
+            if (!guard->init()) {
+                delete guard;
+                return;
+            }
+            guard->autorelease();
+            guard->setID("mod-list-guard"_spr);
+            guard->scheduleUpdate();
+            list->addChild(guard);
+            guard->update(0.f);
+        }
+
+        void update(float) override {
+            auto* list = getParent();
+            auto* scroll = list ? typeinfo_cast<ScrollLayer*>(list->getChildByID("ScrollLayer")) : nullptr;
+            if (!scroll || !scroll->m_contentLayer || !isHiddenFromModList()) {
+                return;
+            }
+            auto* content = scroll->m_contentLayer;
+            Ref<CCNode> entry;
+            for (auto* row : CCArrayExt<CCNode*>(content->getChildren())) {
+                if (row->getChildByID("mod-list-watcher"_spr)) {
+                    entry = row;
+                    break;
+                }
+            }
+            if (entry) {
+                entry->removeFromParent();
+                m_hasRemoved = true;
+                m_retries = 3;
+                relayoutModList(scroll);
+            }
+            else if (m_hasRemoved && m_retries > 0 && modListHasGap(content)) {
+                --m_retries;
+                relayoutModList(scroll);
+            }
+        }
+
+    private:
+        bool m_hasRemoved = false;
+        int m_retries = 0;
+    };
+
+    // marks afterflow's entry, and brings the guard into the list the entry shows up in. other
+    // places that show the entry, like a dependency popup, are left alone
+    class ModListEntryWatcher : public CCNode {
+    public:
+        static void attach(CCNode* item) {
+            if (item->getChildByID("mod-list-watcher"_spr)) {
+                return;
+            }
+            auto* watcher = new ModListEntryWatcher();
+            if (!watcher->init()) {
+                delete watcher;
+                return;
+            }
+            watcher->autorelease();
+            watcher->setID("mod-list-watcher"_spr);
+            item->addChild(watcher);
+        }
+
+        void onEnter() override {
+            CCNode::onEnter();
+            for (auto* node = getParent(); node; node = node->getParent()) {
+                if (node->getID() == "ModList") {
+                    // the list is still walking its children here, so it gets the guard afterwards
+                    geode::queueInMainThread([list = Ref<CCNode>(node)] {
+                        ModListGuard::attach(list);
+                    });
+                    return;
+                }
+            }
+        }
+    };
+
+    void setupModListEntry() {
+        ModItemUIEvent().listen([](CCNode* item, std::string_view modID, std::optional<Mod*>) {
+            if (item && modID == Mod::get()->getID()) {
+                ModListEntryWatcher::attach(item);
+            }
+            return ListenerResult::Propagate;
+        }).leak();
     }
 
     std::string stageKey() {
@@ -4079,15 +4234,16 @@ finally {
     constexpr float ORB_TILE_ROW_TOP = 348.f;
     constexpr float ORB_TILE_HINT_Y = 54.f;
 
-    constexpr float CONFIG_BUTTON_Y = 52.f;
-    constexpr float CONFIG_BUTTON_WIDTH = 118.f;
-    constexpr float CONFIG_BUTTON_HEIGHT = 32.f;
+    constexpr float CONFIG_BUTTON_Y = 53.f;
+    constexpr float CONFIG_BUTTON_HEIGHT = 28.f;
     constexpr float CONFIG_BUTTON_X = CONTENT_X;
     constexpr float CONFIG_BUTTON_GAP = 8.f;
+    // import, export, tutorial and update share the full content width
+    constexpr float CONFIG_BUTTON_WIDTH = (CONTENT_WIDTH - CONFIG_BUTTON_GAP * 3.f) / 4.f;
     constexpr float CONFIG_EXPORT_X = CONFIG_BUTTON_X + CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP;
 
-    constexpr float TERMINAL_Y = 8.f;
-    constexpr float TERMINAL_WIDTH = 118.f;
+    constexpr float TERMINAL_Y = 7.f;
+    constexpr float TERMINAL_WIDTH = CONFIG_BUTTON_WIDTH;
     constexpr float TERMINAL_HEIGHT = 26.f;
     // bottom-left: the bottom-right corner is taken by the stage tools row and the config row
     constexpr float TERMINAL_X = CONTENT_X;
@@ -5895,6 +6051,16 @@ finally {
         return settingsCellRect(4);
     }
 
+    bool isTerminalButtonShown() {
+        return isTerminalEnabled() && (!isMobileHost() || desktopControlsActive());
+    }
+
+    CCRect modListRect() {
+        // under the config buttons: next to the terminal button, or the whole line without it
+        float const left = isTerminalButtonShown() ? TERMINAL_X + TERMINAL_WIDTH + CONFIG_BUTTON_GAP : CONTENT_X;
+        return CCRect(left, TERMINAL_Y, CONTENT_RIGHT - left, TERMINAL_HEIGHT);
+    }
+
     CCRect terminalRect() {
         return CCRect(TERMINAL_X, TERMINAL_Y, TERMINAL_WIDTH, TERMINAL_HEIGHT);
     }
@@ -6993,6 +7159,9 @@ finally {
         CCLabelBMFont* m_shadowToggleLabel = nullptr;
         CCLabelBMFont* m_shadowToggleValueLabel = nullptr;
         CCSprite* m_shadowToggleIcon = nullptr;
+        CCLabelBMFont* m_modListLabel = nullptr;
+        CCLabelBMFont* m_modListValueLabel = nullptr;
+        void toggleModListEntry();
         CCLabelBMFont* m_settingsNameLabels[SETTINGS_CELL_COUNT] = {};
         CCSprite* m_settingsIcons[SETTINGS_CELL_COUNT] = {};
         CCLabelBMFont* m_settingsValueLabels[SETTINGS_CELL_COUNT] = {};
@@ -7251,6 +7420,8 @@ finally {
         m_shadowToggleLabel = nullptr;
         m_shadowToggleValueLabel = nullptr;
         m_shadowToggleIcon = nullptr;
+        m_modListLabel = nullptr;
+        m_modListValueLabel = nullptr;
         m_settingsHintLabel = nullptr;
         m_settingsBar = nullptr;
         m_themeSwatches = nullptr;
@@ -7831,6 +8002,7 @@ finally {
                 drawCurvedRect(m_settingsBar, rect, 10.f, panelTint(11), panelTint(28), 1.f);
             }
         }
+        drawCurvedRect(m_settingsBar, modListRect(), 8.f, panelTint(10), panelTint(32), 1.f);
         if (isMobileHost()) {
             drawCurvedRect(m_settingsBar, shadowToggleRect(), 10.f, panelTint(10), panelTint(32), 1.f);
         }
@@ -7875,6 +8047,22 @@ finally {
                 m_deck->addChild(shadowValue, 3);
                 m_shadowToggleValueLabel = shadowValue;
             }
+        }
+
+        if (auto* name = makeLabel(tr("geode mod list"), false, 0.54f, softTextColor())) {
+            auto rect = modListRect();
+            fitLabelToWidth(name, 190.f);
+            name->setAnchorPoint(CCPoint(0.f, 0.5f));
+            name->setPosition(CCPoint(rect.getMinX() + 14.f, rect.getMidY()));
+            m_deck->addChild(name, 3);
+            m_modListLabel = name;
+        }
+        if (auto* value = makeLabel("", false, 0.54f, accentColor())) {
+            auto rect = modListRect();
+            value->setAnchorPoint(CCPoint(1.f, 0.5f));
+            value->setPosition(CCPoint(rect.getMaxX() - 14.f, rect.getMidY()));
+            m_deck->addChild(value, 3);
+            m_modListValueLabel = value;
         }
 
         m_themeSwatches = makeDrawNode();
@@ -8950,11 +9138,13 @@ finally {
         for (int i = 0; i < THEME_COUNT; ++i) {
             if (m_settingsThemeLabels[i]) { m_settingsThemeLabels[i]->setVisible(showSettings); }
         }
+        if (m_modListLabel) { m_modListLabel->setVisible(showSettings); }
+        if (m_modListValueLabel) { m_modListValueLabel->setVisible(showSettings); }
         if (m_shadowToggleLabel) { m_shadowToggleLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleValueLabel) { m_shadowToggleValueLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleIcon) { m_shadowToggleIcon->setVisible(showSettings && isMobileHost()); }
 
-        if (m_terminalButton) { m_terminalButton->setVisible(isMobileHost() ? (desktopControlsActive() && isTerminalEnabled()) : isTerminalEnabled()); }
+        if (m_terminalButton) { m_terminalButton->setVisible(isTerminalButtonShown()); }
     }
 
     void AfterflowOverlay::refresh() {
@@ -9596,6 +9786,11 @@ finally {
         if (m_settingsValueLabels[3]) {
             m_settingsValueLabels[3]->setString(uiText(tr(uiLanguageName(uiLanguage()))).c_str());
             m_settingsValueLabels[3]->setColor(accentColor());
+        }
+        if (m_modListValueLabel) {
+            bool const isHidden = isHiddenFromModList();
+            m_modListValueLabel->setString(uiText(tr(isHidden ? "hidden" : "shown")).c_str());
+            m_modListValueLabel->setColor(isHidden ? accentColor() : faintTextColor());
         }
         if (m_shadowToggleLabel) {
             bool const shadowOn = mobileShadowToggleEnabled();
@@ -11566,6 +11761,10 @@ finally {
             }
         }
         if (m_activeTab == 2) {
+            if (modListRect().containsPoint(point)) {
+                if (stageSlot) { *stageSlot = 5; }
+                return HitTarget::SettingsRow;
+            }
             if (configButtonRect(0).containsPoint(point)) {
                 if (stageSlot) { *stageSlot = 0; }
                 return HitTarget::ImportConfig;
@@ -11833,6 +12032,9 @@ finally {
                 bool const next = !Mod::get()->getSettingValue<bool>("mobile-shadow-toggle");
                 Mod::get()->setSettingValue<bool>("mobile-shadow-toggle", next);
             }
+            else if (cell == 5) {
+                toggleModListEntry();
+            }
             return;
         }
 
@@ -11916,6 +12118,25 @@ finally {
                 break;
             default:
                 break;
+        }
+    }
+
+    void AfterflowOverlay::toggleModListEntry() {
+        bool const hide = !isHiddenFromModList();
+        if (hide && !canOpenPanel()) {
+            setConfigStatus(tr(isMobileHost() ? "turn on a panel button first" : "set a panel key first"), false);
+            return;
+        }
+        Mod::get()->setSavedValue(HIDE_FROM_MOD_LIST, hide);
+        (void)Mod::get()->saveData();
+        refresh();
+        if (hide) {
+            auto const wayIn = isMobileHost() ? tr("the afterflow button") : panelKey();
+            AfterflowAlert::open(
+                tr("hidden from the mod list"),
+                trFormat(tr("afterflow keeps working. to show it again, open this panel with {0} and tap geode mod list in settings."), wayIn),
+                tr("ok")
+            );
         }
     }
 
@@ -14580,6 +14801,7 @@ finally {
 
 $on_mod(Loaded) {
     log::info("afterflow: load start ({})", hostOSName());
+    setupModListEntry();
 
     constexpr int STAGE_SCHEMA_VERSION = 2;
     int savedStageIndex = std::clamp(Mod::get()->getSavedValue<int>("stage", 0), 0, stageTotalCount() - 1);
