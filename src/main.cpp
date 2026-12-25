@@ -123,7 +123,6 @@ namespace {
     constexpr int ROBOT_HOLD_TICKS[] = { 6, 14, 26, 45 };
     constexpr int SPIDER_RETAP_TICKS[] = { 4, 8, 12 };
     constexpr int SPIDER_MIN_RETAP_TICKS = 4;
-    constexpr int SAME_CRASH_TRY_COUNT = 4;
     // a single simulation is only cut off past this, so dense levels on slow devices
     // still get an answer instead of silently playing every click raw
     constexpr double MID_SIM_ABORT_MS = 50.0;
@@ -207,7 +206,29 @@ namespace {
     struct CustomStage {
         int ticksAll;
         int ticksWave;
+        std::string name = {}; // empty means the numbered default
     };
+
+    // what a stage name may contain: the save separators, quotes and backslashes stay out, so a
+    // name can travel through the save string and the exported config as it is
+    constexpr char const* STAGE_NAME_CHARS =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_.";
+    constexpr size_t STAGE_NAME_MAX = 12;
+
+    std::string cleanStageName(std::string_view text) {
+        std::string name;
+        for (char character : text) {
+            if (character != '\0' && std::string_view(STAGE_NAME_CHARS).find(character) != std::string_view::npos) {
+                name += character;
+            }
+        }
+        name.erase(0, std::min(name.find_first_not_of(' '), name.size()));
+        name.resize(std::min(name.size(), STAGE_NAME_MAX));
+        while (!name.empty() && name.back() == ' ') {
+            name.pop_back();
+        }
+        return name;
+    }
 
     std::vector<CustomStage> g_customStages;
     bool g_customStagesLoaded = false;
@@ -242,28 +263,41 @@ namespace {
                     auto result = std::from_chars(text.data(), text.data() + text.size(), out);
                     return result.ec == std::errc() && result.ptr == text.data() + text.size();
                 };
+                // all:wave, or all:wave:name once the stage was renamed
                 size_t colon = piece.find(':');
+                size_t nameColon = colon == std::string::npos ? colon : piece.find(':', colon + 1);
+                std::string name;
+                if (nameColon != std::string::npos) {
+                    name = cleanStageName(std::string_view(piece).substr(nameColon + 1));
+                    piece.resize(nameColon);
+                }
                 bool parsed = colon != std::string::npos
                     && parseTicks(std::string_view(piece).substr(0, colon), ticksAll)
                     && parseTicks(std::string_view(piece).substr(colon + 1), ticksWave);
                 if (parsed) {
-                    g_customStages.push_back({ clampCustomTicks(ticksAll), clampCustomTicks(ticksWave) });
+                    g_customStages.push_back({ clampCustomTicks(ticksAll), clampCustomTicks(ticksWave), name });
                 }
                 else {
-                    g_customStages.push_back({ 8, 8 });
+                    g_customStages.push_back({ 8, 8, name });
                 }
             }
             start = end + 1;
         }
     }
 
-    void saveCustomStages() {
+    // the saved form, which the exported config carries as well
+    std::string customStagesText() {
         std::string raw;
-        for (size_t index = 0; index < g_customStages.size(); ++index) {
-            if (index > 0) { raw += ';'; }
-            raw += fmt::format("{}:{}", g_customStages[index].ticksAll, g_customStages[index].ticksWave);
+        for (auto const& stage : g_customStages) {
+            if (!raw.empty()) { raw += ';'; }
+            raw += fmt::format("{}:{}", stage.ticksAll, stage.ticksWave);
+            if (!stage.name.empty()) { raw += ":" + stage.name; }
         }
-        Mod::get()->setSavedValue<std::string>("custom-stages", raw);
+        return raw;
+    }
+
+    void saveCustomStages() {
+        Mod::get()->setSavedValue<std::string>("custom-stages", customStagesText());
         (void)Mod::get()->saveData();
     }
 
@@ -766,10 +800,18 @@ namespace {
     int debugBestResult = -1;
     int robotUsedHoldTicks = -1;
     bool isQuickScore = false;
-    bool isCrashFixed = false;
     bool isMarginUsed = false;
     bool g_inEditor = false;
     bool g_stageKeyCapture = false;
+    // true while a text field of the panel is being typed into
+    bool g_textInputFocused = false;
+
+    // a hotkey bound to a letter or digit must not fire while that key is typing text
+    bool keyIsTypingText(enumKeyCodes key) {
+        return g_textInputFocused && (key == KEY_Space || (key >= KEY_Zero && key <= KEY_Z)
+            || (key >= KEY_NumPad0 && key <= KEY_NumPad9) || key == KEY_OEMMinus || key == KEY_OEMPeriod
+            || key == KEY_Subtract || key == KEY_Decimal);
+    }
     // true only while PlayerObject::create is building one of our simulation ghosts,
     // so the constructor can drop effect-node pointers inherited from the live player
     bool g_ghostUnderConstruction = false;
@@ -1295,6 +1337,18 @@ namespace {
             { "skip", "omitir", "bỏ qua", "пропустить" },
             { "buffer on", "búfer activo", "bộ đệm bật", "буфер вкл" },
             { "buffer off", "búfer inactivo", "bộ đệm tắt", "буфер выкл" },
+            { "ok", "ok", "ok", "ок" },
+            { "update", "actualizar", "cập nhật", "обновить" },
+            { "dismiss", "descartar", "bỏ qua", "закрыть" },
+            { "update available", "actualización disponible", "có bản cập nhật", "доступно обновление" },
+            { "v{0} installed, latest is v{1}", "instalada v{0}, la última es v{1}", "đang cài v{0}, mới nhất là v{1}", "установлена v{0}, последняя v{1}" },
+            { "update failed", "la actualización falló", "cập nhật thất bại", "ошибка обновления" },
+            { "updating afterflow", "actualizando afterflow", "đang cập nhật afterflow", "обновление afterflow" },
+            { "do not close the game", "no cierres el juego", "đừng đóng trò chơi", "не закрывайте игру" },
+            { "restarting in", "reiniciando en", "khởi động lại sau", "перезапуск через" },
+            { "restarting", "reiniciando", "đang khởi động lại", "перезапуск" },
+            { "update installed", "actualización instalada", "đã cài bản cập nhật", "обновление установлено" },
+            { "close and reopen the game to finish", "cierra y abre el juego para terminar", "đóng và mở lại trò chơi để hoàn tất", "закройте и снова откройте игру" },
             { "the game will reopen", "el juego se reabrirá", "trò chơi sẽ mở lại", "игра перезапустится" },
             // stage page
             { "tight", "ajustado", "chặt", "узкий" },
@@ -2396,6 +2450,174 @@ finally {
         return lowercaseText(keybindList(KEYBIND_TERMINAL));
     }
 
+    // the theme helpers live further down with the rest of the panel drawing
+    ccColor4F color4(ccColor3B color, int alpha);
+    ccColor3B mixColor(ccColor3B from, ccColor3B to, float t);
+    ccColor3B accentColor();
+    ccColor3B onAccentColor();
+    ccColor3B onSurfaceStrong();
+    ccColor4F panelTint(int alpha);
+    CCLabelBMFont* makeLabel(std::string const& text, bool isDisplay, float scale, ccColor3B color);
+    CCDrawNode* makeDrawNode();
+    void drawCurvedRectFlat(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth);
+    void fitLabelToWidth(CCLabelBMFont* label, float maxWidth);
+
+    // cards are laid out in the same units as the control deck and scaled down to the screen. they
+    // are always drawn flat: the glass shaders sample a backdrop only the open panel captures
+    constexpr float CARD_SCALE = 0.62f;
+
+    void drawCard(CCNode* parent, float width, float height) {
+        if (auto* card = makeDrawNode()) {
+            drawCurvedRectFlat(card, CCRect(0.f, 0.f, width, height), 20.f, color4(getUISurfaceColor(), 250), color4(accentColor(), 120), 1.5f);
+            parent->addChild(card, 0);
+        }
+    }
+
+    ccColor3B cardTextColor() {
+        return mixColor(onSurfaceStrong(), getUISurfaceColor(), 0.28f);
+    }
+
+    // afterflow's own alert. it stays an FLAlertLayer underneath, so the panel still hides behind it
+    // and touch priority and the back key work as they do for every other popup
+    class AfterflowAlert : public geode::Popup {
+    public:
+        using Choice = std::function<void(bool isAction)>;
+
+        // actionText may be empty for a single button
+        static void open(std::string const& title, std::string const& text, std::string const& closeText,
+            std::string const& actionText = "", Choice onChoice = {}) {
+            auto* alert = new AfterflowAlert();
+            if (!alert->setup(title, text, closeText, actionText, std::move(onChoice))) {
+                delete alert;
+                return;
+            }
+            alert->autorelease();
+            alert->show();
+        }
+
+    protected:
+        static constexpr float WIDTH = 540.f;
+        static constexpr float PADDING = 30.f;
+        static constexpr float TEXT_SCALE = 0.66f;
+        static constexpr float LINE_HEIGHT = 27.f;
+        static constexpr float BUTTON_HEIGHT = 42.f;
+
+        Choice m_onChoice;
+        bool m_isChosen = false;
+
+        static std::vector<std::string> wrapText(std::string const& text, float maxWidth) {
+            std::vector<std::string> lines;
+            auto* ruler = makeLabel(" ", false, TEXT_SCALE, onSurfaceStrong());
+            std::istringstream paragraphs(text);
+            std::string paragraph;
+            while (std::getline(paragraphs, paragraph)) {
+                std::istringstream words(paragraph);
+                std::string word;
+                std::string line;
+                while (words >> word) {
+                    std::string const longer = line.empty() ? word : line + " " + word;
+                    if (ruler) { ruler->setString(uiText(longer).c_str()); }
+                    bool const fits = !ruler || ruler->getContentSize().width * ruler->getScale() <= maxWidth;
+                    if (fits || line.empty()) {
+                        line = longer;
+                        continue;
+                    }
+                    lines.push_back(line);
+                    line = word;
+                }
+                lines.push_back(line);
+            }
+            return lines;
+        }
+
+        bool setup(std::string const& title, std::string const& text, std::string const& closeText,
+            std::string const& actionText, Choice onChoice) {
+            auto const lines = wrapText(text, WIDTH - PADDING * 2.f);
+            // an empty line only separates paragraphs, so it takes half the room
+            float textHeight = 0.f;
+            for (auto const& line : lines) { textHeight += line.empty() ? LINE_HEIGHT * 0.5f : LINE_HEIGHT; }
+            float const height = 74.f + textHeight + 18.f + BUTTON_HEIGHT + 24.f;
+            if (!Popup::init(WIDTH * CARD_SCALE, height * CARD_SCALE)) {
+                return false;
+            }
+            m_onChoice = std::move(onChoice);
+            if (m_bgSprite) { m_bgSprite->setVisible(false); }
+            if (m_closeBtn) { m_closeBtn->setVisible(false); m_closeBtn->setEnabled(false); }
+
+            auto* root = CCNode::create();
+            root->setScale(CARD_SCALE);
+            m_mainLayer->addChild(root, 1);
+            drawCard(root, WIDTH, height);
+            if (auto* titleLabel = makeLabel(title, true, 0.62f, accentColor())) {
+                fitLabelToWidth(titleLabel, WIDTH - PADDING * 2.f);
+                titleLabel->setPosition(CCPoint(WIDTH * 0.5f, height - 42.f));
+                root->addChild(titleLabel, 1);
+            }
+            float y = height - 74.f;
+            for (auto const& line : lines) {
+                float const lineHeight = line.empty() ? LINE_HEIGHT * 0.5f : LINE_HEIGHT;
+                auto* label = line.empty() ? nullptr : makeLabel(line, false, TEXT_SCALE, cardTextColor());
+                if (label) {
+                    fitLabelToWidth(label, WIDTH - PADDING * 2.f);
+                    label->setPosition(CCPoint(WIDTH * 0.5f, y - lineHeight * 0.5f));
+                    root->addChild(label, 1);
+                }
+                y -= lineHeight;
+            }
+
+            float const buttonY = 24.f + BUTTON_HEIGHT * 0.5f;
+            if (actionText.empty()) {
+                addButton(closeText, true, WIDTH * 0.5f, buttonY, 200.f, menu_selector(AfterflowAlert::onCloseButton));
+            }
+            else {
+                float const buttonWidth = (WIDTH - PADDING * 2.f - 16.f) * 0.5f;
+                addButton(closeText, false, PADDING + buttonWidth * 0.5f, buttonY, buttonWidth, menu_selector(AfterflowAlert::onCloseButton));
+                addButton(actionText, true, WIDTH - PADDING - buttonWidth * 0.5f, buttonY, buttonWidth, menu_selector(AfterflowAlert::onActionButton));
+            }
+            return true;
+        }
+
+        void addButton(std::string const& text, bool isFilled, float x, float y, float width, cocos2d::SEL_MenuHandler handler) {
+            auto* face = CCNode::create();
+            face->setContentSize(CCSize(width * CARD_SCALE, BUTTON_HEIGHT * CARD_SCALE));
+            auto* art = CCNode::create();
+            art->setScale(CARD_SCALE);
+            face->addChild(art);
+            if (auto* background = makeDrawNode()) {
+                drawCurvedRectFlat(background, CCRect(0.f, 0.f, width, BUTTON_HEIGHT), 12.f,
+                    isFilled ? color4(accentColor(), 255) : panelTint(14), isFilled ? color4(accentColor(), 255) : panelTint(44), 1.f);
+                art->addChild(background);
+            }
+            if (auto* label = makeLabel(text, false, 0.68f, isFilled ? onAccentColor() : onSurfaceStrong())) {
+                fitLabelToWidth(label, width - 20.f);
+                label->setPosition(CCPoint(width * 0.5f, BUTTON_HEIGHT * 0.5f));
+                art->addChild(label, 1);
+            }
+            auto* item = CCMenuItemSpriteExtra::create(face, this, handler);
+            item->m_scaleMultiplier = 1.06f;
+            item->setPosition(CCPoint(x * CARD_SCALE, y * CARD_SCALE));
+            m_buttonMenu->addChild(item);
+        }
+
+        void choose(bool isAction) {
+            if (m_isChosen) {
+                return;
+            }
+            m_isChosen = true;
+            // closing can free this alert, so nothing of it is touched afterwards
+            auto onChoice = std::move(m_onChoice);
+            Popup::onClose(nullptr);
+            if (onChoice) {
+                onChoice(isAction);
+            }
+        }
+
+        void onCloseButton(CCObject*) { choose(false); }
+        void onActionButton(CCObject*) { choose(true); }
+        // the back key lands here
+        void onClose(CCObject*) override { choose(false); }
+    };
+
     void finishKeybindIntro() {
         Mod::get()->setSavedValue(KEYBIND_INTRO_DONE, true);
         (void)Mod::get()->saveData();
@@ -2453,12 +2675,12 @@ finally {
                 stageKey()
             );
         }
-        createQuickPopup(
+        AfterflowAlert::open(
             "Afterflow controls",
             contentText,
             "Defaults are fine",
             "Open settings",
-            [](FLAlertLayer*, bool openSettingsOnStart) {
+            [](bool openSettingsOnStart) {
                 finishKeybindIntro();
                 if (openSettingsOnStart) {
                     Loader::get()->queueInMainThread([] {
@@ -2497,7 +2719,7 @@ finally {
             if (!physicalKeyboardActive()) {
                 return ListenerResult::Propagate;
             }
-            if (g_stageKeyCapture) {
+            if (g_stageKeyCapture || keyIsTypingText(data.key)) {
                 return ListenerResult::Propagate;
             }
             // repeats scroll text fields on PC; shortcuts should fire once per press
@@ -2524,10 +2746,10 @@ finally {
             return ListenerResult::Propagate;
         }).leak();
 
-        listenForKeybindSettingPresses(KEYBIND_STAGE, [](Keybind const&, bool isDown, bool isRepeat, double) {
+        listenForKeybindSettingPresses(KEYBIND_STAGE, [](Keybind const& keybind, bool isDown, bool isRepeat, double) {
             // on mobile the direct KeyboardInputEvent listener above owns these keys; the
             // setting listeners stay desktop-only so a key never fires both paths at once
-            if (isMobileHost()) {
+            if (isMobileHost() || keyIsTypingText(keybind.key)) {
                 return false;
             }
             if (isDown && !isRepeat) {
@@ -2535,8 +2757,8 @@ finally {
             }
             return true;
         });
-        listenForKeybindSettingPresses(KEYBIND_TERMINAL, [](Keybind const&, bool isDown, bool isRepeat, double) {
-            if (isMobileHost()) {
+        listenForKeybindSettingPresses(KEYBIND_TERMINAL, [](Keybind const& keybind, bool isDown, bool isRepeat, double) {
+            if (isMobileHost() || keyIsTypingText(keybind.key)) {
                 return false;
             }
             if (isDown && !isRepeat) {
@@ -2585,14 +2807,18 @@ finally {
         return parsedInstalledVersion.unwrap() < parsedLatestVersion.unwrap();
     }
 
-    constexpr float UPDATE_PANEL_WIDTH = 520.f;
-    constexpr float UPDATE_PANEL_HEIGHT = 156.f;
-    constexpr float UPDATE_BAR_WIDTH = 420.f;
-    constexpr float UPDATE_BAR_HEIGHT = 16.f;
-    constexpr float UPDATE_BAR_Y = -18.f;
+    constexpr float UPDATE_PANEL_WIDTH = 540.f;
+    constexpr float UPDATE_PANEL_HEIGHT = 250.f;
+    constexpr float UPDATE_BAR_WIDTH = 460.f;
+    constexpr float UPDATE_BAR_HEIGHT = 14.f;
+    constexpr float UPDATE_BAR_Y = 66.f;
+    constexpr double UPDATE_RESTART_SECONDS = 3.0;
 
     class UpdateOverlayLayer : public cocos2d::CCLayerColor {
     public:
+        // the scene can take this layer down mid-download; see the definition below
+        ~UpdateOverlayLayer() override;
+
         static UpdateOverlayLayer* create() {
             auto layer = new UpdateOverlayLayer();
             if (layer && layer->init()) {
@@ -2622,53 +2848,82 @@ finally {
         void keyBackClicked() override {}
     };
 
+    enum class UpdatePhase { Downloading, Installing, Restarting };
+
     struct UpdateOverlayState {
         UpdateOverlayLayer* layer = nullptr;
+        cocos2d::CCLabelBMFont* titleLabel = nullptr;
+        cocos2d::CCLabelBMFont* bigLabel = nullptr;
         cocos2d::CCLabelBMFont* statusLabel = nullptr;
         cocos2d::CCLabelBMFont* hintLabel = nullptr;
         cocos2d::CCDrawNode* barFill = nullptr;
         bool isActive = false;
+        UpdatePhase phase = UpdatePhase::Downloading;
         std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
+
+        void forgetNodes() {
+            layer = nullptr;
+            titleLabel = nullptr;
+            bigLabel = nullptr;
+            statusLabel = nullptr;
+            hintLabel = nullptr;
+            barFill = nullptr;
+        }
     } updateOverlay;
 
-    void setUpdateOverlayText(std::string const& text) {
-        if (updateOverlay.statusLabel) {
-            updateOverlay.statusLabel->setString(uiText(text).c_str());
+    // the download outlives its scene, so the shared pointers must not outlive the nodes. isActive
+    // stays set: the download is still running and the overlay is put back on the next scene
+    UpdateOverlayLayer::~UpdateOverlayLayer() {
+        if (updateOverlay.layer == this) {
+            updateOverlay.forgetNodes();
         }
     }
+
+    void setUpdateLabel(cocos2d::CCLabelBMFont* label, float scale, std::string const& text) {
+        if (!label) {
+            return;
+        }
+        label->setString(uiText(text).c_str());
+        label->setScale(scale * getUIFontScale());
+        fitLabelToWidth(label, UPDATE_BAR_WIDTH);
+    }
+
+    void setUpdateTitle(std::string const& text) { setUpdateLabel(updateOverlay.titleLabel, 0.58f, text); }
+    void setUpdateBigText(std::string const& text) { setUpdateLabel(updateOverlay.bigLabel, 1.25f, text); }
+    void setUpdateStatus(std::string const& text) { setUpdateLabel(updateOverlay.statusLabel, 0.62f, text); }
+    void setUpdateHint(std::string const& text) { setUpdateLabel(updateOverlay.hintLabel, 0.56f, text); }
 
     void setUpdateBar(float fraction) {
         if (!updateOverlay.barFill) {
             return;
         }
-        float clamped = std::max(0.f, std::min(1.f, fraction));
         updateOverlay.barFill->clear();
-        float filledWidth = UPDATE_BAR_WIDTH * clamped;
+        float const filledWidth = UPDATE_BAR_WIDTH * std::clamp(fraction, 0.f, 1.f);
         if (filledWidth > 0.5f) {
-            updateOverlay.barFill->drawRect(
-                cocos2d::CCRect(0.f, -UPDATE_BAR_HEIGHT * 0.5f, filledWidth, UPDATE_BAR_HEIGHT),
-                ccc4f(0.52f, 0.84f, 0.72f, 1.f),
-                0.f,
-                ccc4f(0.f, 0.f, 0.f, 0.f)
+            drawCurvedRectFlat(
+                updateOverlay.barFill,
+                CCRect(0.f, 0.f, filledWidth, UPDATE_BAR_HEIGHT),
+                UPDATE_BAR_HEIGHT * 0.5f,
+                color4(accentColor(), 255),
+                ccc4f(0.f, 0.f, 0.f, 0.f),
+                0.f
             );
         }
     }
 
     void hideUpdateOverlay() {
         updateOverlay.isActive = false;
-        if (updateOverlay.layer) {
-            updateOverlay.layer->removeFromParentAndCleanup(true);
+        auto* layer = updateOverlay.layer;
+        updateOverlay.forgetNodes();
+        if (layer) {
+            layer->removeFromParentAndCleanup(true);
         }
-        updateOverlay.layer = nullptr;
-        updateOverlay.statusLabel = nullptr;
-        updateOverlay.hintLabel = nullptr;
-        updateOverlay.barFill = nullptr;
     }
 
     void failUpdateDownload(std::string const& message) {
         hideUpdateOverlay();
         log::warn("afterflow update failed: {}", message);
-        FLAlertLayer::create("update failed", message.c_str(), "ok")->show();
+        AfterflowAlert::open(tr("update failed"), message, tr("ok"));
     }
 
     bool showUpdateOverlay() {
@@ -2693,97 +2948,137 @@ finally {
         scene->addChild(layer, 9999);
 
         auto* root = cocos2d::CCNode::create();
-        root->setPosition(CCPoint(winSize.width * 0.5f, winSize.height * 0.5f));
+        root->setScale(CARD_SCALE);
+        root->setPosition(CCPoint(
+            (winSize.width - UPDATE_PANEL_WIDTH * CARD_SCALE) * 0.5f,
+            (winSize.height - UPDATE_PANEL_HEIGHT * CARD_SCALE) * 0.5f
+        ));
         layer->addChild(root, 1);
+        drawCard(root, UPDATE_PANEL_WIDTH, UPDATE_PANEL_HEIGHT);
 
-        if (auto* panel = cocos2d::CCDrawNode::create()) {
-            panel->drawRect(
-                cocos2d::CCRect(
-                    -UPDATE_PANEL_WIDTH * 0.5f,
-                    -UPDATE_PANEL_HEIGHT * 0.5f,
-                    UPDATE_PANEL_WIDTH,
-                    UPDATE_PANEL_HEIGHT
-                ),
-                ccc4f(0.09f, 0.11f, 0.15f, 0.97f),
-                0.f,
-                ccc4f(0.f, 0.f, 0.f, 0.f)
-            );
-            root->addChild(panel, 1);
-        }
+        auto addLabel = [root](bool isDisplay, ccColor3B color, float y) {
+            auto* label = makeLabel(" ", isDisplay, 1.f, color);
+            if (label) {
+                label->setPosition(CCPoint(UPDATE_PANEL_WIDTH * 0.5f, y));
+                root->addChild(label, 2);
+            }
+            return label;
+        };
+        updateOverlay.titleLabel = addLabel(true, onSurfaceStrong(), 212.f);
+        updateOverlay.bigLabel = addLabel(true, accentColor(), 156.f);
+        updateOverlay.statusLabel = addLabel(false, cardTextColor(), 104.f);
+        updateOverlay.hintLabel = addLabel(false, cardTextColor(), 34.f);
 
-        auto* title = cocos2d::CCLabelBMFont::create("updating afterflow", "bigFont.fnt");
-        if (title) {
-            title->setScale(0.62f);
-            title->setPosition(CCPoint(0.f, 46.f));
-            root->addChild(title, 2);
-        }
-
-        updateOverlay.statusLabel = cocos2d::CCLabelBMFont::create("Preparing download...", "bigFont.fnt");
-        if (updateOverlay.statusLabel) {
-            updateOverlay.statusLabel->setScale(0.44f);
-            updateOverlay.statusLabel->setPosition(CCPoint(0.f, 8.f));
-            root->addChild(updateOverlay.statusLabel, 2);
-        }
-
-        if (auto* track = cocos2d::CCDrawNode::create()) {
-            track->drawRect(
-                cocos2d::CCRect(-UPDATE_BAR_WIDTH * 0.5f, -UPDATE_BAR_HEIGHT * 0.5f, UPDATE_BAR_WIDTH, UPDATE_BAR_HEIGHT),
-                ccc4f(1.f, 1.f, 1.f, 0.12f),
-                0.f,
-                ccc4f(0.f, 0.f, 0.f, 0.f)
-            );
-            track->setPosition(CCPoint(0.f, UPDATE_BAR_Y));
+        CCPoint const barOrigin((UPDATE_PANEL_WIDTH - UPDATE_BAR_WIDTH) * 0.5f, UPDATE_BAR_Y);
+        if (auto* track = makeDrawNode()) {
+            drawCurvedRectFlat(track, CCRect(0.f, 0.f, UPDATE_BAR_WIDTH, UPDATE_BAR_HEIGHT), UPDATE_BAR_HEIGHT * 0.5f, panelTint(30), panelTint(0), 0.f);
+            track->setPosition(barOrigin);
             root->addChild(track, 2);
         }
-
-        updateOverlay.barFill = cocos2d::CCDrawNode::create();
+        updateOverlay.barFill = makeDrawNode();
         if (updateOverlay.barFill) {
-            updateOverlay.barFill->setPosition(CCPoint(-UPDATE_BAR_WIDTH * 0.5f, UPDATE_BAR_Y));
+            updateOverlay.barFill->setPosition(barOrigin);
             root->addChild(updateOverlay.barFill, 3);
         }
 
-        updateOverlay.hintLabel = cocos2d::CCLabelBMFont::create("do not close the game", "goldFont.fnt");
-        if (updateOverlay.hintLabel) {
-            updateOverlay.hintLabel->setScale(0.46f);
-            updateOverlay.hintLabel->setPosition(CCPoint(0.f, -52.f));
-            root->addChild(updateOverlay.hintLabel, 2);
-        }
-
+        setUpdateTitle(tr("updating afterflow"));
+        setUpdateBigText("0%");
+        setUpdateHint(tr("do not close the game"));
         setUpdateBar(0.f);
         return true;
     }
 
     void updateUpdateOverlay(size_t downloaded, size_t total) {
-        if (!updateOverlay.isActive) {
+        // a late progress report must not write over the countdown
+        if (!updateOverlay.isActive || updateOverlay.phase != UpdatePhase::Downloading) {
             return;
         }
+        showUpdateOverlay();
         double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - updateOverlay.startTime
         ).count();
         double downloadedMb = static_cast<double>(downloaded) / (1024.0 * 1024.0);
         double totalMb = static_cast<double>(total) / (1024.0 * 1024.0);
         double speed = elapsed > 0.25 ? downloadedMb / elapsed : 0.0;
-        float percent = total > 0
-            ? static_cast<float>(downloaded) * 100.f / static_cast<float>(total)
-            : 0.f;
-
-        setUpdateOverlayText(fmt::format(
-            "Downloading: {:.0f}% ({:.1f} MB / {:.1f} MB) @ {:.1f} MB/s",
-            percent,
-            downloadedMb,
-            totalMb,
-            speed
-        ));
-        setUpdateBar(total > 0
-            ? static_cast<float>(downloaded) / static_cast<float>(total)
-            : 0.f);
+        // the server does not always say how large the file is
+        if (total == 0) {
+            setUpdateBigText(fmt::format("{:.1f} MB", downloadedMb));
+            setUpdateStatus(fmt::format("{:.1f} MB/s", speed));
+            return;
+        }
+        float const fraction = static_cast<float>(downloaded) / static_cast<float>(total);
+        setUpdateBigText(fmt::format("{:.0f}%", fraction * 100.f));
+        setUpdateStatus(fmt::format("{:.1f} / {:.1f} MB  -  {:.1f} MB/s", downloadedMb, totalMb, speed));
+        setUpdateBar(fraction);
     }
+
+    // counts 3, 2, 1 on the real clock and then restarts. it runs on the scheduler rather than on the
+    // overlay, so a scene change can neither stop the restart nor skip the count
+    class UpdateCountdown : public cocos2d::CCObject {
+    public:
+        static void begin() {
+            static auto* countdown = new UpdateCountdown();
+            updateOverlay.phase = UpdatePhase::Restarting;
+            countdown->m_startTime = std::chrono::steady_clock::now();
+            countdown->m_shownSecond = -1;
+            countdown->m_isRestarting = false;
+            countdown->tick(0.f);
+            auto* scheduler = cocos2d::CCDirector::get()->getScheduler();
+            auto const selector = schedule_selector(UpdateCountdown::tick);
+            scheduler->unscheduleSelector(selector, countdown);
+            scheduler->scheduleSelector(selector, countdown, 0.f, false);
+        }
+
+    private:
+        std::chrono::steady_clock::time_point m_startTime;
+        int m_shownSecond = -1;
+        bool m_isRestarting = false;
+
+        void tick(float) {
+            double const remaining = UPDATE_RESTART_SECONDS - std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - m_startTime
+            ).count();
+            if (m_isRestarting) {
+                // still here long after asking for the restart: this platform cannot do it itself
+                if (remaining < -5.0) {
+                    cocos2d::CCDirector::get()->getScheduler()->unscheduleSelector(schedule_selector(UpdateCountdown::tick), this);
+                    hideUpdateOverlay();
+                    AfterflowAlert::open(tr("update installed"), tr("close and reopen the game to finish"), tr("ok"));
+                }
+                return;
+            }
+
+            if (!updateOverlay.layer && showUpdateOverlay()) {
+                m_shownSecond = -1;
+            }
+            int const second = std::max(0, static_cast<int>(std::ceil(remaining)));
+            if (second != m_shownSecond) {
+                m_shownSecond = second;
+                setUpdateTitle(second > 0 ? tr("restarting in") : tr("restarting"));
+                setUpdateBigText(std::to_string(second));
+                setUpdateStatus(tr("update installed"));
+                setUpdateHint(tr("the game will reopen"));
+                if (auto* label = updateOverlay.bigLabel) {
+                    float const scale = label->getScale();
+                    label->stopAllActions();
+                    label->setScale(scale * 1.35f);
+                    label->runAction(cocos2d::CCEaseOut::create(cocos2d::CCScaleTo::create(0.25f, scale), 2.f));
+                }
+            }
+            setUpdateBar(static_cast<float>(remaining / UPDATE_RESTART_SECONDS));
+            if (remaining <= 0.0) {
+                m_isRestarting = true;
+                geode::utils::game::restart(true);
+            }
+        }
+    };
 
     void startUpdateDownload(std::string const& latestVersion) {
         if (updateOverlay.isActive) {
             return;
         }
         updateOverlay.isActive = true;
+        updateOverlay.phase = UpdatePhase::Downloading;
         updateOverlay.startTime = std::chrono::steady_clock::now();
         // never latch the download state without a visible overlay: a declined
         // showcase (scene transition in flight) used to wedge every later update
@@ -2839,8 +3134,7 @@ finally {
                 }
 
                 geode::queueInMainThread([bytes] {
-                    setUpdateOverlayText("Installing... Please wait.");
-                    setUpdateBar(1.f);
+                    updateOverlay.phase = UpdatePhase::Installing;
 
                     auto packagePath = Mod::get()->getPackagePath();
                     auto writeResult = geode::utils::file::writeBinarySafe(packagePath, bytes);
@@ -2849,26 +3143,7 @@ finally {
                         return;
                     }
 
-                    setUpdateOverlayText("Update complete! Restarting in 3 seconds...");
-                    if (updateOverlay.hintLabel) {
-                        auto const reopen = tr("the game will reopen");
-                        updateOverlay.hintLabel->setString(uiText(reopen).c_str());
-                    }
-                    if (updateOverlay.layer) {
-                        updateOverlay.layer->runAction(CCSequence::create(
-                            cocos2d::CCDelayTime::create(3.f),
-                            CallFuncExt::create([] {
-                                geode::utils::game::restart(true);
-                            }),
-                            nullptr
-                        ));
-                    }
-                    else {
-                        // overlay died with its scene mid-download: the old code waited
-                        // forever on a layer that no longer exists and never restarted
-                        hideUpdateOverlay();
-                        geode::utils::game::restart(true);
-                    }
+                    UpdateCountdown::begin();
                 });
             }
         );
@@ -2891,13 +3166,14 @@ finally {
         }
         pendingUpdateNotice.isShown = true;
         auto latestVersion = pendingUpdateNotice.latestVersion;
-        createQuickPopup(
-            "afterflow out of date",
-            fmt::format("v{} installed, latest is {}", pendingUpdateNotice.installedVersion, pendingUpdateNotice.latestVersion),
-            "dismiss", "update",
-            [latestVersion](FLAlertLayer*, bool isUpdate) {
+        AfterflowAlert::open(
+            tr("update available"),
+            trFormat(tr("v{0} installed, latest is v{1}"), pendingUpdateNotice.installedVersion, pendingUpdateNotice.latestVersion),
+            tr("dismiss"), tr("update"),
+            [latestVersion](bool isUpdate) {
                 if (isUpdate) {
                     startUpdateDownload(latestVersion);
+                    return;
                 }
                 if (auto* menuScene = CCScene::get()) {
                     menuScene->runAction(CCSequence::create(
@@ -2919,8 +3195,8 @@ finally {
         return response.code() == 200;
     }
 
-    void announceUpdate(bool isLoud, std::string const& installedVersion, std::string const& latestVersion) {
-        auto updateUrlText = fmt::format("{}{}", RELEASE_URL_PREFIX, latestVersion);
+    void announceUpdate(std::string const& installedVersion, std::string const& latestVersion, bool hasPrefixedTag) {
+        auto updateUrlText = tagUrlFor(latestVersion, hasPrefixedTag);
         say("out of date: v{} installed, latest is {}", installedVersion, latestVersion);
         say("update at {}", updateUrlText);
         log::warn("afterflow is out of date: v{} installed, latest is {}", installedVersion, latestVersion);
@@ -2941,8 +3217,8 @@ finally {
             // loop - the silent menu death signature
             [isLoud, installedVersion, latestVersion](web::WebResponse plainResponse) {
                 if (tagPageExists(plainResponse)) {
-                    geode::queueInMainThread([isLoud, installedVersion, latestVersion] {
-                        announceUpdate(isLoud, installedVersion, latestVersion);
+                    geode::queueInMainThread([installedVersion, latestVersion] {
+                        announceUpdate(installedVersion, latestVersion, false);
                     });
                     return;
                 }
@@ -2950,8 +3226,8 @@ finally {
                     web::WebRequest().get(tagUrlFor(latestVersion, true)),
                     [isLoud, installedVersion, latestVersion](web::WebResponse prefixedResponse) {
                         if (tagPageExists(prefixedResponse)) {
-                            geode::queueInMainThread([isLoud, installedVersion, latestVersion] {
-                                announceUpdate(isLoud, installedVersion, latestVersion);
+                            geode::queueInMainThread([installedVersion, latestVersion] {
+                                announceUpdate(installedVersion, latestVersion, true);
                             });
                             return;
                         }
@@ -3008,7 +3284,7 @@ finally {
                 if (latestVersion.empty()) {
                     if (isLoud) {
                         geode::queueInMainThread([] {
-                            say("version check failed: version.txt is empty");
+                            say("version check: version.txt is empty");
                         });
                     }
                     return;
@@ -3442,6 +3718,34 @@ finally {
         state.retapTick = -1;
     }
 
+    // tuning that came in through the config import. readSettings runs on every level entry, so
+    // the values are saved and laid over the defaults there instead of living only in state
+    void loadImportedTuning() {
+        auto* mod = Mod::get();
+        auto load = [mod](char const* key, int& value, int low, int high) {
+            value = std::clamp(mod->getSavedValue<int>(key, value), low, high);
+        };
+        load("tuning-ground-horizon", state.groundHorizonTicks, 48, 240);
+        load("tuning-wave-horizon", state.waveHorizonTicks, 20, 160);
+        load("tuning-spam-gap", state.spamGapTicks, 4, 40);
+        load("tuning-auto-release-window", state.autoReleaseWindowTicks, 1, 32);
+        load("tuning-orb-window", state.orbWindowTicks, 1, 64);
+        load("tuning-ship-max-delay", state.shipMaxDelayTicks, 0, 16);
+        load("tuning-ship-spam-gap", state.shipSpamGapTicks, 2, 40);
+    }
+
+    void saveImportedTuning() {
+        auto* mod = Mod::get();
+        mod->setSavedValue<int>("tuning-ground-horizon", state.groundHorizonTicks);
+        mod->setSavedValue<int>("tuning-wave-horizon", state.waveHorizonTicks);
+        mod->setSavedValue<int>("tuning-spam-gap", state.spamGapTicks);
+        mod->setSavedValue<int>("tuning-auto-release-window", state.autoReleaseWindowTicks);
+        mod->setSavedValue<int>("tuning-orb-window", state.orbWindowTicks);
+        mod->setSavedValue<int>("tuning-ship-max-delay", state.shipMaxDelayTicks);
+        mod->setSavedValue<int>("tuning-ship-spam-gap", state.shipSpamGapTicks);
+        (void)mod->saveData();
+    }
+
     void readSettings() {
         state.smartEnabled = true;
         state.budgetMilliseconds = 8.0;
@@ -3492,6 +3796,7 @@ finally {
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
+        loadImportedTuning();
     }
 
     void clickBudget() {
@@ -3538,7 +3843,8 @@ finally {
         }
         // the numbers stay in the sentence, so the whole line is one translated format string
         // and every language can put the stage number and the tick counts where it wants them
-        auto const stageNumber = std::to_string(state.stageIndex + 1);
+        auto const* custom = customStageFor(state.stageIndex);
+        auto const stageNumber = custom && !custom->name.empty() ? custom->name : std::to_string(state.stageIndex + 1);
         auto const ticksAll = std::to_string(state.ticksAllModes);
         auto const ticksWave = std::to_string(state.ticksWaveMode);
         auto const framesAll = fmt::format("{:g}", state.ticksAllModes / 4.f);
@@ -3776,6 +4082,34 @@ finally {
             }
         }
         out = static_cast<int>(negative ? -value : value);
+        return true;
+    }
+
+    // reads a plain string value made only of the allowed characters; anything else (escapes,
+    // a wrong type, an empty string) is treated as if the key was not there
+    bool jsonString(std::string const& json, char const* key, char const* allowed, std::string& out) {
+        std::string needle = std::string("\"") + key + "\"";
+        size_t pos = json.find(needle);
+        if (pos == std::string::npos) {
+            return false;
+        }
+        pos = json.find_first_not_of(" \t\r\n", pos + needle.size());
+        if (pos == std::string::npos || json[pos] != ':') {
+            return false;
+        }
+        pos = json.find_first_not_of(" \t\r\n", pos + 1);
+        if (pos == std::string::npos || json[pos] != '"') {
+            return false;
+        }
+        size_t const end = json.find('"', pos + 1);
+        if (end == std::string::npos) {
+            return false;
+        }
+        std::string value = json.substr(pos + 1, end - pos - 1);
+        if (value.empty() || value.find_first_not_of(allowed) != std::string::npos) {
+            return false;
+        }
+        out = std::move(value);
         return true;
     }
 
@@ -4027,6 +4361,7 @@ finally {
     // The logo ships as a single lavender app icon. Tinting it in a shader keeps
     // one PNG but lets it follow the active theme (including a live theme switch or
     // a custom accent color) instead of baking a recolored copy per theme.
+    // cocos declares the CC_ matrices itself in front of every shader it compiles
     char const* const LOGO_VERTEX =
         "attribute vec4 a_position;\n"
         "attribute vec2 a_texCoord;\n"
@@ -4038,9 +4373,8 @@ finally {
         "varying vec2 v_texCoord;\n"
         "varying vec4 v_color;\n"
         "#endif\n"
-        "uniform mat4 CC_PMatrix;\n"
         "void main() {\n"
-        "  gl_Position = CC_PMatrix * a_position;\n"
+        "  gl_Position = CC_MVPMatrix * a_position;\n"
         "  v_texCoord = a_texCoord;\n"
         "  v_color = a_color;\n"
         "}\n";
@@ -4052,11 +4386,13 @@ finally {
         "varying vec4 v_color;\n"
         "uniform sampler2D CC_Texture0;\n"
         "uniform vec3 u_tint;\n"
+        "uniform float u_premultiplied;\n"
         "void main() {\n"
-        "  vec4 texel = texture2D(CC_Texture0, v_texCoord) * v_color;\n"
-        "  float lum = max(texel.r, max(texel.g, texel.b));\n"
+        "  vec4 texel = texture2D(CC_Texture0, v_texCoord);\n"
+        "  float lum = max(texel.r, max(texel.g, texel.b)) / max(texel.a, 0.01);\n"
         "  float shade = mix(0.10, 1.0, smoothstep(0.12, 0.68, lum));\n"
-        "  gl_FragColor = vec4(u_tint * shade, texel.a);\n"
+        "  float alpha = texel.a * v_color.a;\n"
+        "  gl_FragColor = vec4(u_tint * shade * mix(1.0, alpha, u_premultiplied), alpha);\n"
         "}\n";
 
     // building the program is queued onto a main thread tick and never done from a constructor:
@@ -4155,21 +4491,26 @@ finally {
             if (adoptsReadyShader()) {
                 adoptLogoShader();
             }
-            // the custom tint shader does not link on every driver, so recolor through the
-            // sprite's own vertex colour instead: same result, no shader needed
-            if (themeKeepsStockLogo() || !m_hasShader) {
-                // white keeps the stock art of the logo
+            bool const keepsStock = themeKeepsStockLogo();
+            // the tint shader ignores the vertex colour and always recolors, so the themes that
+            // keep the stock art draw with the ordinary sprite shader
+            auto* wanted = m_hasShader && !keepsStock ? logoShader() : m_stockProgram;
+            if (wanted && getShaderProgram() != wanted) {
+                setShaderProgram(wanted);
+            }
+            if (m_hasShader && !keepsStock) {
                 setColor(ccColor3B(255, 255, 255));
-                if (m_hasShader && m_pShaderProgram && m_tintLocation >= 0) {
-                    // the shader paints the mark with its own tint uniform, so it needs the
-                    // stock color as well
-                    GLfloat stock[3] = { 1.f, 1.f, 1.f };
-                    m_pShaderProgram->use();
-                    m_pShaderProgram->setUniformLocationWith3fv(m_tintLocation, stock, 1);
-                }
+                ccColor3B const accent = accentColor();
+                GLfloat tint[3] = { accent.r / 255.f, accent.g / 255.f, accent.b / 255.f };
+                auto* program = getShaderProgram();
+                program->use();
+                program->setUniformLocationWith3fv(m_tintLocation, tint, 1);
+                // the blend mode decides whether the colour has to carry the alpha already
+                program->setUniformLocationWith1f(m_premultipliedLocation, getBlendFunc().src == GL_ONE ? 1.f : 0.f);
             }
             else {
-                setColor(accentColor());
+                // no shader on this driver (or not built yet): tint through the vertex colour
+                setColor(keepsStock ? ccColor3B(255, 255, 255) : accentColor());
             }
             CCSprite::draw();
         }
@@ -4180,13 +4521,16 @@ finally {
             if (!program) {
                 return;
             }
-            setShaderProgram(program);
+            m_stockProgram = getShaderProgram();
             m_tintLocation = program->getUniformLocationForName("u_tint");
+            m_premultipliedLocation = program->getUniformLocationForName("u_premultiplied");
             m_hasShader = true;
         }
 
         bool m_hasShader = false;
+        CCGLProgram* m_stockProgram = nullptr; // owned by the shader cache
         GLint m_tintLocation = -1;
+        GLint m_premultipliedLocation = -1;
     };
 
     CCSprite* makeLogoMark(float size) {
@@ -5253,6 +5597,10 @@ finally {
         return CCRect(CONTENT_X + 352.f, 33.f, 88.f, 30.f);
     }
 
+    CCRect stageRenameRect() {
+        return CCRect(CONTENT_RIGHT - 170.f, STAGE_NAME_Y - 16.f, 170.f, 32.f);
+    }
+
     CCRect stageKeyRect() {
         return CCRect(CONTENT_RIGHT - 168.f, 170.f, 152.f, 28.f);
     }
@@ -5498,7 +5846,16 @@ finally {
         return "?";
     }
 
+    // the short label on the stage strip. a name the player typed is never translated
+    std::string stageChipText(int index) {
+        auto const* custom = customStageFor(index);
+        return custom && !custom->name.empty() ? custom->name : tr(stageLabelAt(index));
+    }
+
     std::string stageTitleAt(int index) {
+        if (auto const* custom = customStageFor(index); custom && !custom->name.empty()) {
+            return custom->name;
+        }
         if (index >= STAGE_TABLE_SIZE) {
             return fmt::format("{} {}", tr("custom"), index - STAGE_TABLE_SIZE + 1);
         }
@@ -6369,6 +6726,7 @@ finally {
             StageKey,
             TickAdjust,
             TickField,
+            StageRename,
             TickSlider,
             TutorialSkip,
             TutorialNext,
@@ -6416,6 +6774,7 @@ finally {
         void animTick(float dt);
         HitTarget tutorialHit(CCPoint const& point) const;
         void beginTickEdit(int row);
+        void beginStageRename();
         void endTickEdit();
         void onTickInput(int row, std::string const& text);
         void setSliderFromX(float x);
@@ -6538,6 +6897,9 @@ finally {
         float m_barShown[2] = { -1.f, -1.f };
         float m_barTarget[2] = { 0.f, 0.f };
         TextInput* m_tickInputs[2] = {};
+        TextInput* m_renameInput = nullptr;
+        // m_editingRow: 0 and 1 are the tick fields, this is the name field
+        static constexpr int RENAME_ROW = 2;
         int m_editingRow = -1;
         bool m_suppressTickInput = false;
         bool m_draggingSlider = false;
@@ -6820,6 +7182,7 @@ finally {
         for (int index = 0; index < 8; ++index) { m_tickBtnLabels[index] = nullptr; }
         for (int index = 0; index < 2; ++index) { m_tickValueLabels[index] = nullptr; }
         for (int index = 0; index < 2; ++index) { m_tickInputs[index] = nullptr; }
+        m_renameInput = nullptr;
         m_tutorialLayer = nullptr;
         m_tutShade = nullptr;
         m_tutFx = nullptr;
@@ -7211,7 +7574,7 @@ finally {
         m_deck->addChild(m_stageTrack, 1);
         for (int index = 0; index < stageTotalCount() && index < STAGE_MAX_STAGES; ++index) {
             auto cell = stageCellRect(index);
-            auto* nameLabel = makeLabel(tr(stageLabelAt(index)), false, 0.58f, softTextColor());
+            auto* nameLabel = makeLabel(stageChipText(index), false, 0.58f, softTextColor());
             if (!nameLabel) {
                 continue;
             }
@@ -7274,6 +7637,9 @@ finally {
                 tickInput->setCallback([this, row](std::string const& text) {
                     this->onTickInput(row, text);
                 });
+                tickInput->setFocusCallback([](TextInput::FocusState focus) {
+                    g_textInputFocused = focus == TextInput::FocusState::Focused;
+                });
                 m_deck->addChild(tickInput, 4);
                 m_tickInputs[row] = tickInput;
             }
@@ -7287,6 +7653,26 @@ finally {
                     m_tickBtnLabels[row * 4 + which] = glyph;
                 }
             }
+        }
+        if (auto* renameInput = TextInput::create(stageRenameRect().size.width, "rename")) {
+            renameInput->setFilter(STAGE_NAME_CHARS);
+            renameInput->setMaxCharCount(STAGE_NAME_MAX);
+            renameInput->setPosition(CCPoint(stageRenameRect().getMidX(), stageRenameRect().getMidY()));
+            renameInput->setVisible(false);
+            renameInput->setCallback([this](std::string const& text) {
+                auto* custom = customStageFor(state.stageIndex);
+                if (m_suppressTickInput || !custom) {
+                    return;
+                }
+                custom->name = cleanStageName(text);
+                saveCustomStages();
+                refresh();
+            });
+            renameInput->setFocusCallback([](TextInput::FocusState focus) {
+                g_textInputFocused = focus == TextInput::FocusState::Focused;
+            });
+            m_deck->addChild(renameInput, 4);
+            m_renameInput = renameInput;
         }
         if (auto* addLabel = makeLabel(tr("+ custom"), false, 0.62f, accentColor())) {
             auto addRect = customAddRect();
@@ -8413,6 +8799,7 @@ finally {
             if (m_tickValueLabels[i]) { m_tickValueLabels[i]->setVisible(showStage && !customShown); }
             if (m_tickInputs[i]) { m_tickInputs[i]->setVisible(customShown); }
         }
+        if (m_renameInput) { m_renameInput->setVisible(showStage && customStageFor(state.stageIndex)); }
         for (int i = 0; i < 8; ++i) {
             if (m_tickBtnLabels[i]) { m_tickBtnLabels[i]->setVisible(showStage && customStageFor(state.stageIndex)); }
         }
@@ -8473,7 +8860,8 @@ finally {
             m_stageNameLabel->setString(uiText(stageTitleAt(state.stageIndex)).c_str());
             m_stageNameLabel->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
             m_stageNameLabel->setScale(1.15f * getUIFontScale());
-            fitLabelToWidth(m_stageNameLabel, 480.f);
+            // a custom stage has its name field on the right of the title
+            fitLabelToWidth(m_stageNameLabel, customStageFor(state.stageIndex) ? 350.f : 480.f);
             if (m_stageSlashLabel) {
                 float const heroWidth = m_stageNameLabel->getContentSize().width * m_stageNameLabel->getScale();
                 m_stageSlashLabel->setPosition(CCPoint(CONTENT_X + heroWidth + 6.f, STAGE_NAME_Y));
@@ -8580,6 +8968,12 @@ finally {
                 auto* nameLabel = m_stageNameLabels[index];
                 if (!nameLabel) {
                     continue;
+                }
+                if (customStageFor(index)) {
+                    // a rename shows up while it is being typed
+                    nameLabel->setString(uiText(stageChipText(index)).c_str());
+                    nameLabel->setScale(0.58f * getUIFontScale());
+                    fitLabelToWidth(nameLabel, stageCellRect(index).size.width - 14.f);
                 }
                 bool isSelected = index == state.stageIndex;
                 bool isAvailable = stageEnabledAt(index);
@@ -8707,6 +9101,21 @@ finally {
                     if (!inputShown && m_editingRow == row) {
                         endTickEdit();
                     }
+                }
+            }
+
+            if (m_renameInput) {
+                bool const renameShown = showStageTab && isCustomSelected;
+                m_renameInput->setVisible(renameShown);
+                if (m_editingRow == RENAME_ROW && (!renameShown || !g_textInputFocused)) {
+                    endTickEdit();
+                }
+                // while it is being typed the field is left alone, or a trailing space
+                // would be taken away before the next word
+                if (renameShown && m_editingRow != RENAME_ROW && m_renameInput->getString() != customStage->name) {
+                    m_suppressTickInput = true;
+                    m_renameInput->setString(customStage->name);
+                    m_suppressTickInput = false;
                 }
             }
 
@@ -9534,6 +9943,7 @@ finally {
             glass::g_backdropHidden = nullptr;
         }
         g_stageKeyCapture = false;
+        g_textInputFocused = false;
         m_isOpen = false;
         m_didPauseForPanel = false;
         m_resumeDeferred = false;
@@ -9665,7 +10075,7 @@ finally {
                 m_logDragStartY = deckPoint.y;
                 m_logDragBase = m_logScroll;
             }
-            if (m_editingRow >= 0 && !(m_pressedTarget == HitTarget::TickField && stageSlot == m_editingRow)) {
+            if (m_editingRow >= 0 && !((m_pressedTarget == HitTarget::TickField || m_pressedTarget == HitTarget::StageRename) && stageSlot == m_editingRow)) {
                 endTickEdit();
             }
             if (m_pressedTarget == HitTarget::TickSlider) {
@@ -10838,11 +11248,25 @@ finally {
         m_tickInputs[row]->focus();
     }
 
+    void AfterflowOverlay::beginStageRename() {
+        cancelStageKeyCapture();
+        if (!m_renameInput || !customStageFor(state.stageIndex)) {
+            return;
+        }
+        m_editingRow = RENAME_ROW;
+        m_renameInput->focus();
+        g_textInputFocused = true;
+    }
+
     void AfterflowOverlay::endTickEdit() {
+        if (m_editingRow == RENAME_ROW && m_renameInput) {
+            m_renameInput->unfocus();
+        }
         if (m_editingRow >= 0 && m_editingRow < 2 && m_tickInputs[m_editingRow]) {
             m_tickInputs[m_editingRow]->unfocus();
         }
         m_editingRow = -1;
+        g_textInputFocused = false;
     }
 
     void AfterflowOverlay::onTickInput(int row, std::string const& text) {
@@ -11018,6 +11442,10 @@ finally {
                 return HitTarget::StageAdd;
             }
             if (customStageFor(state.stageIndex)) {
+                if (stageRenameRect().containsPoint(point)) {
+                    if (stageSlot) { *stageSlot = RENAME_ROW; }
+                    return HitTarget::StageRename;
+                }
                 if (customRemoveRect().containsPoint(point)) {
                     return HitTarget::CustomRemove;
                 }
@@ -11270,6 +11698,9 @@ finally {
             case HitTarget::TutorialStyleGlass:
             case HitTarget::TutorialStyleFrosted:
                 break;
+            case HitTarget::StageRename:
+                beginStageRename();
+                break;
             case HitTarget::TickField: {
                 beginTickEdit(m_pressedStageSlot);
                 break;
@@ -11331,10 +11762,26 @@ finally {
     }
 
     void AfterflowOverlay::exportConfig() {
+        // the lists travel in the same form they are saved in, so import reuses the loaders
+        loadCustomStages();
+        loadModeTicks();
+        loadOrbConfig();
+        std::string const customStages = customStagesText();
+        std::string modeTicks;
+        for (int const ticks : g_modeTicks) {
+            modeTicks += fmt::format("{}{}", modeTicks.empty() ? "" : ",", ticks);
+        }
+        std::string orbOffsets;
+        int orbEnabled = 0;
+        for (int index = 0; index < ORB_CONFIG_COUNT; ++index) {
+            orbOffsets += fmt::format("{}{}", index > 0 ? "," : "", g_orbWindowOffsets[index]);
+            orbEnabled |= g_orbTypeEnabled[index] ? (1 << index) : 0;
+        }
         std::string text = fmt::format(
             "{{\"groundHorizonTicks\":{},\"waveHorizonTicks\":{},\"spamGapTicks\":{},"
             "\"autoReleaseWindowTicks\":{},\"orbWindowTicks\":{},\"shipMaxDelayTicks\":{},"
-            "\"shipSpamGapTicks\":{},\"robotHoldTicks\":{}}}",
+            "\"shipSpamGapTicks\":{},\"robotHoldTicks\":{},\"customStages\":\"{}\","
+            "\"modeTicks\":\"{}\",\"orbOffsets\":\"{}\",\"orbEnabled\":{}}}",
             state.groundHorizonTicks,
             state.waveHorizonTicks,
             state.spamGapTicks,
@@ -11342,7 +11789,11 @@ finally {
             state.orbWindowTicks,
             state.shipMaxDelayTicks,
             state.shipSpamGapTicks,
-            robotHoldHistory.pick(20, 50)
+            robotHoldHistory.pick(20, 50),
+            customStages,
+            modeTicks,
+            orbOffsets,
+            orbEnabled
         );
         bool ok = geode::utils::clipboard::write(text.c_str());
         setConfigStatus(ok ? tr("exported to clipboard") : tr("export failed"), ok);
@@ -11394,9 +11845,51 @@ finally {
             ++applied;
         }
 
+        // the loaders clamp whatever they read, and saving again stores the cleaned form
+        std::string list;
+        bool didImportStages = false;
+        if (jsonString(text, "customStages", (std::string(STAGE_NAME_CHARS) + ":;").c_str(), list)) {
+            Mod::get()->setSavedValue<std::string>("custom-stages", list);
+            g_customStagesLoaded = false;
+            loadCustomStages();
+            saveCustomStages();
+            didImportStages = true;
+            ++applied;
+        }
+        if (jsonString(text, "modeTicks", "0123456789,", list)) {
+            Mod::get()->setSavedValue<std::string>("mode-ticks", list);
+            g_modeTicksLoaded = false;
+            loadModeTicks();
+            saveModeTicks();
+            ++applied;
+        }
+        bool didImportOrbs = false;
+        if (jsonString(text, "orbOffsets", "-0123456789,", list)) {
+            Mod::get()->setSavedValue<std::string>("orb-offsets", list);
+            didImportOrbs = true;
+            ++applied;
+        }
+        if (jsonInt(text, "orbEnabled", value)) {
+            Mod::get()->setSavedValue<int>("orb-enabled", value);
+            didImportOrbs = true;
+            ++applied;
+        }
+        if (didImportOrbs) {
+            g_orbConfigLoaded = false;
+            loadOrbConfig();
+            saveOrbConfig();
+        }
+
         if (applied == 0) {
             setConfigStatus(tr("no known keys found"), false);
             return;
+        }
+        saveImportedTuning();
+        if (didImportStages) {
+            // the stage strip has one slot per stage, and the active stage may be gone or changed.
+            // this replaces the status label, so it has to happen before the status is shown
+            rebuildDeck();
+            setStageIndex(std::min(state.stageIndex, stageTotalCount() - 1));
         }
 
         setConfigStatus(trFormat(tr("imported {0} values"), applied), true);
@@ -12712,7 +13205,7 @@ finally {
             }
 
             if (currentTick == delayTicks && !state.skipPressHandling) {
-                state.simPressGrounded = state.ghostPlayer1->m_isOnGround && (!state.ghostPlayer2 || state.ghostPlayer2->m_isOnGround);
+                state.simPressGrounded = state.ghostPlayer1->m_isOnGround && (!isSecondPlayer || state.ghostPlayer2->m_isOnGround);
                 pressGhost(state.ghostPlayer1, isDown, true);
                 if (isSecondPlayer) {
                     pressGhost(state.ghostPlayer2, isDown, true);
@@ -12921,11 +13414,13 @@ finally {
         return objectId == 1704 || objectId == 1751;
     }
 
-    int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int* landingTick, bool protectGroundedJump) {
+    int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int stageDelayTicks, int* landingTick, bool protectGroundedJump) {
         int searchWindowTicks = st(std::clamp(state.orbWindowTicks, 1, 64));
-        // the Orbs page window offset for this ring's kind, on top of the global window
-        auto orbWindowFor = [&](RingObject* ringObject) {
-            return st(std::clamp(state.orbWindowTicks + orbWindowOffsetForRing(ringObject), 1, 64));
+        // the longest delay this ring may get: the Orbs page window for its kind (the global
+        // window plus the tile's offset), and never more than the active stage allows
+        auto orbDelayLimitFor = [&](RingObject* ringObject) {
+            int const windowTicks = st(std::clamp(state.orbWindowTicks + orbWindowOffsetForRing(ringObject), 1, 64));
+            return std::min(windowTicks, stageDelayTicks);
         };
         int foundTick = 0;
         SimEnd simulationEnd;
@@ -12934,11 +13429,18 @@ finally {
         state.intendedOrbObject = nullptr;
         state.orbAlignedHoldTicks = -1;
 
-        if (learnedDelay > 0 && learnedDelay <= searchWindowTicks) {
+        // pressing now comes first: a click that already takes its orb and survives must not
+        // inherit the delay the previous orb needed
+        int currentResult = simulate(gameLayer, player1, player2, isDual, 0, true, horizonTicks, -1, horizonTicks, &simulationEnd);
+        RingObject* currentRing = state.pressOrbRingObject;
+        bool currentUsesOrb = currentRing != nullptr;
+        bool const isCurrentPressGood = currentUsesOrb && currentResult >= horizonTicks;
+
+        if (!isCurrentPressGood && learnedDelay > 0 && learnedDelay <= stageDelayTicks) {
             int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
             if (state.pressOrbRingObject && learnedResult >= horizonTicks
                 && orbRingEnabled(state.pressOrbRingObject)
-                && learnedDelay <= orbWindowFor(state.pressOrbRingObject)) {
+                && learnedDelay <= orbDelayLimitFor(state.pressOrbRingObject)) {
                 int touchTick = state.orbUseTick;
                 int holdTicks = touchTick >= learnedDelay ? (touchTick - learnedDelay) + st(4) : releaseAfterTicks;
                 int confirmResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, holdTicks, horizonTicks, &simulationEnd);
@@ -12962,10 +13464,6 @@ finally {
         state.isProbing = false;
         std::string traceText;
 
-        int currentResult = simulate(gameLayer, player1, player2, isDual, 0, true, horizonTicks, -1, horizonTicks, &simulationEnd);
-        RingObject* currentRing = state.pressOrbRingObject;
-        bool currentUsesOrb = currentRing != nullptr;
-        int maxDelayTicks = searchWindowTicks + st(4);
 
         constexpr float CLOSE_DISTANCE_FRACTION = 0.60f;
         ProbeOrb* targetProbe = nullptr;
@@ -13010,7 +13508,7 @@ finally {
                 }
             }
             int timingLow = std::max(1, closeTick - 1);
-            int timingHigh = std::min(closeTick + st(4), maxDelayTicks);
+            int timingHigh = std::min(closeTick + st(4), orbDelayLimitFor(currentRing));
             int timingBestResult = -1;
             for (int timingDelay = timingLow; timingDelay <= timingHigh; ++timingDelay) {
                 if (clickMs() > state.budgetMilliseconds) {
@@ -13043,7 +13541,7 @@ finally {
 
             int nearBestResult = -1;
             int nearLow = std::max(1, targetCloseTick - st(20));
-            int nearHigh = std::min(targetCloseTick + st(4), st(64));
+            int nearHigh = std::min(targetCloseTick + st(4), orbDelayLimitFor(targetProbe->ringObject));
             for (int nearDelay = nearLow; nearDelay <= nearHigh; ++nearDelay) {
                 if (clickMs() > state.budgetMilliseconds) {
                     break;
@@ -13190,20 +13688,6 @@ finally {
         return baseResult;
     }
 
-    bool sameCrash(int candidateDelay, int candidateResult, int baseDelay, int& sameCrashStreak) {
-        if (sameCrashStreak >= 0 && std::abs(candidateDelay + candidateResult - baseDelay) <= 1) {
-            ++sameCrashStreak;
-        }
-        else {
-            sameCrashStreak = -1;
-        }
-        if (sameCrashStreak >= SAME_CRASH_TRY_COUNT) {
-            isCrashFixed = true;
-            return true;
-        }
-        return false;
-    }
-
     int searchSmallest(int horizonTicks, int maxDelayTicks, int baseDelay, int* landingTick, std::function<int(int, int, SimEnd*)> const& scoreFunction,
         double budgetMilliseconds = -1.0, bool isQuiet = false, bool needsFullSearch = false) {
         if (budgetMilliseconds < 0.0) {
@@ -13214,7 +13698,6 @@ finally {
         int targetTick = needsFullSearch ? horizonTicks : std::min(horizonTicks, baseDelay + st(12));
         debugBestDelay = 0;
         debugBestResult = -1;
-        int sameCrashStreak = 0;
         for (int candidateDelay = 1; candidateDelay <= maxDelayTicks; ++candidateDelay) {
             SimEnd simulationEnd;
             int candidateResult = scoreFunction(candidateDelay, targetTick, &simulationEnd);
@@ -13229,9 +13712,8 @@ finally {
                 *landingTick = candidateResult;
                 return candidateDelay;
             }
-            if (sameCrash(candidateDelay, candidateResult, baseDelay, sameCrashStreak)) {
-                return 0;
-            }
+            // candidates that all die at the same moment are no reason to stop: a tap that is
+            // released before the landing changes nothing until the delay carries it that far
             if (std::chrono::duration<double, std::milli>(clock::now() - startTime).count() > budgetMilliseconds) {
                 if (!isQuiet) {
                     say("prediction budget hit at +{} ticks", candidateDelay);
@@ -13250,7 +13732,6 @@ finally {
         if (candidateDelay > 0) {
             return candidateDelay;
         }
-        isCrashFixed = false;
         double remainingBudget = state.budgetMilliseconds - clickMs();
         if (remainingBudget < 0.5) {
             say("prediction budget hit (quick pass only)");
@@ -13360,7 +13841,6 @@ finally {
         int targetTick = needsFullSearch ? horizonTicks : std::min(horizonTicks, baseDelay + st(12));
         debugBestDelay = 0;
         debugBestResult = -1;
-        int sameCrashStreak = 0;
         int waveBestDelay = 0;
         int waveBestResult = baseDelay;
         for (int candidateDelay = 1; candidateDelay <= maxDelayTicks; ++candidateDelay) {
@@ -13393,9 +13873,6 @@ finally {
                         break;
                     }
                 }
-            }
-            else if (candidateResult < targetTick && sameCrash(candidateDelay, candidateResult, baseDelay, sameCrashStreak)) {
-                break;
             }
             else if (candidateResult >= targetTick) {
 
@@ -13637,7 +14114,7 @@ finally {
         bool isGrounded = player1->m_isOnGround && (!player2 || player2->m_isOnGround);
         if (isDown && !hasWave && !hasShip && state.orbAlignEnabled && state.smartEnabled && (!isGrounded || state.orbAlignToGround || isOrbUnderClick)) {
             int orbLandingTick = 0;
-            int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, &orbLandingTick, isGrounded && !state.orbAlignToGround);
+            int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, maxDelayTicks, &orbLandingTick, isGrounded && !state.orbAlignToGround);
             if (candidateDelay > 0) {
                 say("orb {} +{}t ({:g}f) -> {}t", state.wasOrbTiming ? "timing" : "press", candidateDelay, candidateDelay * TICK_DURATION, orbLandingTick);
                 state.inputShiftTicks = candidateDelay;
@@ -13681,7 +14158,6 @@ finally {
 
         int landingTick = 0;
         int savedTick = 0;
-        isCrashFixed = false;
         int neededTicks = (isGroundPress || isRobotPress || isUfoPress) ? horizonTicks : std::min(horizonTicks, baseDelay + st(12));
 
         savedTick = isCubeStyleWave ? searchWave(playLayer, player1, player2, isDual, isDown, horizonTicks, maxDelayTicks, baseDelay, &landingTick)
@@ -13801,7 +14277,7 @@ finally {
             if (data.action != KeyboardInputData::Action::Press) {
                 return false;
             }
-            if (g_stageKeyCapture) {
+            if (g_stageKeyCapture || keyIsTypingText(data.key)) {
                 return false;
             }
             Keybind pressed(data.key, data.modifiers);
@@ -14055,7 +14531,7 @@ $on_mod(Loaded) {
     say("starting mode: {}", stageBanner());
     say("{} cycles anywhere: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", stageKey());
     if (isMobileHost()) {
-        say("tap the Afterflow logo to open the control deck");
+        say("tap the afterflow logo to open the control deck");
     }
     else {
         say("{} opens the control deck", panelKey());
@@ -14795,6 +15271,11 @@ class $modify(BufPlayerObject, PlayerObject) {
             ++currentTick;
             if (state.isEnabled) {
                 deliverPending(gameLayer, this);
+            }
+            else if (state.hasAppliedInput != state.hasRealInput) {
+                // pausing drops queued inputs, and switching to raw from the panel cannot resync
+                // while paused: without this the game keeps the old button state after resuming
+                sendButton(gameLayer, state.hasRealInput);
             }
         }
 

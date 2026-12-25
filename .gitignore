@@ -5,3 +5,6 @@ build-*/
 
 # Local build logs
 build_clang_*.log
+
+# Claude Code settings
+.claude/

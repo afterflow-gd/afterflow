@@ -1,3 +1,28 @@
+# v2.30.4
+## Added
+- Custom stages can be renamed: select one and type in the rename box, so c1 can be called blatant.
+- Afterflow has its own alerts in your theme colors, replacing the Geometry Dash ones.
+- Updating shows a real 3, 2, 1 countdown before the restart, and a themed download screen.
+- Config export and import now include custom stages and their names, gamemode ticks and orb settings.
+
+## Changed
+- Orb clicks that already hit their orb are no longer delayed because an earlier orb needed it.
+- Orb delays never go past the active stage or the window set on the Orbs page.
+- Imported tuning values are kept after entering a level or restarting.
+- Hotkeys do not fire while you type in a panel text box.
+- The controls message no longer pops up during an update.
+
+## Fixed
+- The search no longer gives up early when several delays crash at the same moment.
+- Dual mode: player two's ground state no longer affects player one's clicks.
+- A button could stay held or released after pausing or turning buffering off.
+- The update screen could crash or stop the restart if the scene changed during a download.
+- The logo follows the theme color correctly.
+
+## Removed
+- The same-crash early stop in the delay search.
+- The Geometry Dash alert boxes and the old fixed restart text.
+
 # v2.30.3
 - Spam guard now works in every gamemode, including cube, robot and spider.
 - Clicking over the limit no longer buffers anything: queued inputs are dropped and clicks play raw.
