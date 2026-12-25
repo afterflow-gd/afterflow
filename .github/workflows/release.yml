@@ -1,143 +1,132 @@
 name: Release Afterflow
 
-# Publishes a GitHub release from the package that "Build Afterflow" already
-# made for the tagged commit, so nothing is compiled twice. The tag is the
-# version: push a tag like 2.29.0 (or v2.29.0) on a commit that has been built
-# on main. If that build is still running, this waits for it. Build files expire
-# after a while; to release an old commit, run "Build Afterflow" on it again.
+# Releases are automatic. When "Build Afterflow" passes on main and version.txt
+# holds a version that has not been released, the package that build made is
+# published as that release and the tag is created for it. Nothing is compiled
+# twice and no tag is pushed by hand.
+#
+# To release: bump the version and add its "# vX.Y.Z" section to changelog.md
+# (that section becomes the release notes), then push to main. Commits that keep
+# the version publish nothing.
 #
 # There is one package per release, for geometry dash 2.2091 on geode 6: the
 # in-game update downloads
 #   releases/latest/download/afterflow.prsevend.geode
 # and every platform binary it carries is built against the same geode api.
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_run:
+    workflows: ['Build Afterflow']
+    types: [completed]
+    branches: [main]
+  # retry by hand if a publish failed: give the id of a passing build run
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Version to publish, without the v (creates the tag and the release)'
+      run:
+        description: 'Id of a passing "Build Afterflow" run on main'
         required: true
-        default: '2.29.0'
 
 permissions:
   contents: write
   actions: read
-  checks: read
+
+# one publish at a time, so two builds cannot race for the same version
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   publish:
     name: Publish the release
     runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN: ${{ inputs.run || github.event.workflow_run.id }}
 
     steps:
+      - name: Find the commit that was built
+        id: run
+        shell: bash
+        run: |
+          set -euo pipefail
+          info="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" \
+            --jq '[.head_sha, .head_branch, .conclusion, .path] | @tsv')"
+          read -r sha branch conclusion path <<< "$info"
+          if [ "$branch" != main ] || [ "$conclusion" != success ] || [ "$path" != .github/workflows/build.yml ]; then
+            echo "run $RUN is not a passing build of main" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
+          ref: ${{ steps.run.outputs.sha }}
           fetch-depth: 0
 
-      - name: Resolve the tag
-        id: tag
+      - name: Decide whether this version needs a release
+        id: version
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag="${{ inputs.tag }}"
-            # an existing tag decides which commit gets released
-            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-              git checkout -q "refs/tags/$tag"
-            fi
+          version="$(tr -d '[:space:]' < version.txt)"
+          sha="${{ steps.run.outputs.sha }}"
+          publish=true
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already released"
+            publish=false
+          elif git rev-parse -q --verify "refs/tags/$version" >/dev/null &&
+               [ "$(git rev-parse "refs/tags/$version^{commit}")" != "$sha" ]; then
+            echo "tag $version belongs to another commit, leaving it alone"
+            publish=false
           else
-            tag="${GITHUB_REF_NAME}"
+            # builds can finish out of order: never move "latest" backwards
+            latest="$(gh release list --exclude-drafts --exclude-pre-releases --json tagName,isLatest \
+              --jq '.[] | select(.isLatest) | .tagName')"
+            if [ -n "$latest" ] && [ "$(printf '%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "$version is older than the latest release $latest"
+              publish=false
+            fi
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
-      - name: Check that the tag matches the mod version
+      - name: Write the release notes from the changelog
+        if: steps.version.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          version="$(cat version.txt)"
-          if [ "$version" != "${{ steps.tag.outputs.version }}" ]; then
-            echo "version.txt says $version but the tag is ${{ steps.tag.outputs.tag }}" >&2
+          version="${{ steps.version.outputs.version }}"
+          awk -v head="# v$version" '
+            { sub(/\r$/, "") }
+            $0 == head { found = 1; next }
+            found && /^# / { exit }
+            found { print }
+          ' changelog.md > body.md
+          if ! grep -q '[^[:space:]]' body.md; then
+            echo "changelog.md has no notes under '# v$version'" >&2
             exit 1
           fi
-
-      - name: Download the package built for this commit
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          sha="${{ steps.tag.outputs.sha }}"
-          # the tag can be pushed together with the commit, before the build
-          # run is listed
-          run=""
-          for attempt in 1 2 3 4 5 6; do
-            run="$(gh run list --workflow build.yml --commit "$sha" --limit 1 \
-              --json databaseId --jq '.[0].databaseId // empty')"
-            [ -n "$run" ] && break
-            sleep 10
-          done
-          if [ -z "$run" ]; then
-            echo "Build Afterflow never ran for $sha; push it to main first" >&2
-            exit 1
-          fi
-          echo "Using build run $run"
-          gh run watch "$run" --exit-status --interval 30
-          gh run download "$run" --name "Build Output" --dir packages
-          ls -la packages/
-
-      - name: Verify the package is readable on ios
-        run: python3 tools/check-geode-compression.py packages
-
-      - name: Verify the package contains every platform binary
-        run: python3 tools/check-geode-platforms.py packages
-
-      - name: Write the release notes
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="${{ steps.tag.outputs.tag }}"
-          {
-            echo "# Afterflow V${tag#v}"
-            echo ""
-            echo "## Added"
-            echo "+ Geode mod list switch in settings: hides Afterflow from Geode's mod list while it keeps working. Tap it again to bring it back."
-            echo "+ Afterflow only hides while you have a way to open its menu, so you can always turn it back on."
-            echo ""
-            echo "## Changed"
-            echo "* The buttons at the bottom of settings now fill the full width and line up with the rows above."
-          } > notes.md
+          { echo "# Afterflow V$version"; cat body.md; } > notes.md
           cat notes.md
 
-      - name: Publish the release
+      - name: Download the package
+        if: steps.version.outputs.publish == 'true'
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag="${{ steps.tag.outputs.tag }}"
+          gh run download "$RUN" --name "Build Output" --dir packages
+          python3 tools/check-geode-compression.py packages
+          python3 tools/check-geode-platforms.py packages
 
-          # a fresh runner has no committer identity, and `git tag -a` refuses to create
-          # an annotated tag without one
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "tag $tag already exists"
-          else
-            git tag -a "$tag" -m "Afterflow v$tag" "${{ steps.tag.outputs.sha }}"
-            git push origin "$tag"
-          fi
-
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" --clobber packages/*.geode
-            gh release edit "$tag" --title "Afterflow V$tag" --notes-file notes.md --latest
-          else
-            gh release create "$tag" --title "Afterflow V$tag" --notes-file notes.md packages/*.geode
-          fi
-
-          gh release view "$tag"
+      - name: Publish the release
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          gh release create "$version" packages/*.geode \
+            --target "${{ steps.run.outputs.sha }}" \
+            --title "Afterflow V$version" --notes-file notes.md --latest
