@@ -103,9 +103,7 @@ jobs:
           tag="${{ steps.tag.outputs.tag }}"
           {
             echo "# Afterflow V${tag#v}"
-            echo "+ Wave buffering: searches longer delays before giving up"
-            echo "+ Gives slow predictions in heavy levels more time"
-            echo "- Removed the 2.30.0 check that could skip buffering"
+            echo "- Removed the ghost preview (the slow-motion replay of orb clicks) and its settings"
           } > notes.md
           cat notes.md
 

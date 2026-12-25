@@ -1,3 +1,7 @@
+# v2.30.2
+- Removed the ghost preview feature and its two settings.
+- Bumped version to `2.30.2`.
+
 # v2.30.1
 - Wave: the search no longer gives up after four delays that crash at the same moment.
 - Wave: long delay stages are no longer cut off by the per-click simulation cap.
