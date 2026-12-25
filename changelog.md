@@ -1,3 +1,9 @@
+# v2.30.3
+- Spam guard now works in every gamemode, including cube, robot and spider.
+- Clicking over the limit no longer buffers anything: queued inputs are dropped and clicks play raw.
+- Orb clicks now count toward the limit.
+- Bumped version to `2.30.3`.
+
 # v2.30.2
 - Removed the ghost preview feature and its two settings.
 - Bumped version to `2.30.2`.

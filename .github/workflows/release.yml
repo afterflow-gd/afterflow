@@ -103,7 +103,8 @@ jobs:
           tag="${{ steps.tag.outputs.tag }}"
           {
             echo "# Afterflow V${tag#v}"
-            echo "- Removed the ghost preview (the slow-motion replay of orb clicks) and its settings"
+            echo "+ Spam guard now works in every gamemode"
+            echo "+ Clicking over the limit no longer buffers: clicks go straight to the game"
           } > notes.md
           cat notes.md
 

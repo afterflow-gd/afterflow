@@ -13510,31 +13510,14 @@ finally {
             return false;
         }
 
-        bool isOrbUnderClick = player1->m_touchingRings && player1->m_touchingRings->count() > 0;
-        if (isDual && player2 && player2->m_touchingRings && player2->m_touchingRings->count() > 0) {
-            isOrbUnderClick = true;
-        }
-
-        bool orbTimingBypass = state.orbAlignEnabled && state.smartEnabled && state.orbTimingEnabled
-            && !(player1->m_isDart || (player2 && player2->m_isDart))
-            && !(player1->m_isShip || (player2 && player2->m_isShip));
-        if (isDown && isOrbUnderClick && state.queuedInputs.empty() && !orbTimingBypass && !(player1->m_isDart || (player2 && player2->m_isDart))) {
-            state.ticksSinceInput = 0;
-            state.hasAppliedInput = isDown;
-            return false;
-        }
-
-        if (isDown && state.queuedInputs.empty()) {
-            state.releaseShiftTicks = 0;
-        }
-
         bool isPlayer1Wave = player1->m_isDart;
         bool hasWave = isPlayer1Wave || (player2 && player2->m_isDart);
-        bool isMini = (isPlayer1Wave && player1->m_vehicleSize < 1.f) || (player2 && player2->m_isDart && player2->m_vehicleSize < 1.f);
 
+        // spam guard: clicking faster than the limit, in any gamemode, plays raw and
+        // drops whatever was buffered. this has to stay above every path that buffers
         int spamGapTicks = st(hasShip && !hasWave ? std::clamp(state.shipSpamGapTicks, 2, 40) : std::clamp(state.spamGapTicks, 4, 40));
         // count presses only: resetting the gap clock on releases too made ordinary
-        // fast tap-tap-tap reach the spam streak and compress the whole queue
+        // fast tap-tap-tap reach the spam streak
         if (isDown) {
             if (state.ticksSinceInput < spamGapTicks) {
                 ++state.rapidInputTicks;
@@ -13544,30 +13527,38 @@ finally {
             }
             state.ticksSinceInput = 0;
         }
-        bool hasUfo = player1->m_isBird || (player2 && player2->m_isBird);
-        bool hasBall = player1->m_isBall || (player2 && player2->m_isBall);
-        bool hasSwing = player1->m_isSwing || (player2 && player2->m_isSwing);
-        if ((hasWave || hasShip || (hasUfo && state.ufoSmartEnabled) || (hasBall && state.ballSmartEnabled) || (hasSwing && state.swingSmartEnabled)) &&
-            state.rapidInputTicks >= SPAM_STREAK_COUNT) {
-            if (!state.queuedInputs.empty()) {
-                // never rewrite a buffered save's delays to immediate ticks: that
-                // fires a press searched for +Nt on the very next update (death).
-                // the legacy compression only applies to raw (unshifted) spam queues
-                if (state.inputShiftTicks <= 0) {
-                    for (size_t index = 0; index < state.queuedInputs.size(); ++index) {
-                        state.queuedInputs[index].ticksRemaining = static_cast<int>(index);
-                    }
-                }
-                if (state.queuedInputs.back().isDown != isDown) {
-                    queueInput(static_cast<int>(state.queuedInputs.size()), isDown);
-                }
-                state.inputShiftTicks = 0;
-                return true;
-            }
+        if (state.rapidInputTicks >= SPAM_STREAK_COUNT) {
+            // resetPending clears the streak too, which has to outlive this click
+            int const streak = state.rapidInputTicks;
+            int const sinceInput = state.ticksSinceInput;
+            resetPending();
+            state.rapidInputTicks = streak;
+            state.ticksSinceInput = sinceInput;
             state.hasAppliedInput = isDown;
             return false;
         }
 
+        bool isOrbUnderClick = player1->m_touchingRings && player1->m_touchingRings->count() > 0;
+        if (isDual && player2 && player2->m_touchingRings && player2->m_touchingRings->count() > 0) {
+            isOrbUnderClick = true;
+        }
+
+        bool orbTimingBypass = state.orbAlignEnabled && state.smartEnabled && state.orbTimingEnabled
+            && !(player1->m_isDart || (player2 && player2->m_isDart))
+            && !(player1->m_isShip || (player2 && player2->m_isShip));
+        if (isDown && isOrbUnderClick && state.queuedInputs.empty() && !orbTimingBypass && !(player1->m_isDart || (player2 && player2->m_isDart))) {
+            state.hasAppliedInput = isDown;
+            return false;
+        }
+
+        if (isDown && state.queuedInputs.empty()) {
+            state.releaseShiftTicks = 0;
+        }
+
+        bool isMini = (isPlayer1Wave && player1->m_vehicleSize < 1.f) || (player2 && player2->m_isDart && player2->m_vehicleSize < 1.f);
+
+        bool hasUfo = player1->m_isBird || (player2 && player2->m_isBird);
+        bool hasSwing = player1->m_isSwing || (player2 && player2->m_isSwing);
         if (!state.queuedInputs.empty()) {
             int afterTicks = state.queuedInputs.back().ticksRemaining;
             int delayTicks = state.inputShiftTicks - earlyTicks;
