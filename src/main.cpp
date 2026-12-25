@@ -1347,6 +1347,10 @@ namespace {
             { "ok", "ok", "ok", "ок" },
             { "update", "actualizar", "cập nhật", "обновить" },
             { "dismiss", "descartar", "bỏ qua", "закрыть" },
+            { "checking for updates...", "buscando actualizaciones...", "đang kiểm tra cập nhật...", "проверка обновлений..." },
+            { "up to date (v{0})", "actualizado (v{0})", "đã mới nhất (v{0})", "последняя версия (v{0})" },
+            { "update check failed", "no se pudo comprobar", "kiểm tra thất bại", "не удалось проверить" },
+            { "v{0} is not ready yet", "v{0} aún no está lista", "v{0} chưa sẵn sàng", "v{0} ещё не готова" },
             { "update available", "actualización disponible", "có bản cập nhật", "доступно обновление" },
             { "v{0} installed, latest is v{1}", "instalada v{0}, la última es v{1}", "đang cài v{0}, mới nhất là v{1}", "установлена v{0}, последняя v{1}" },
             { "update failed", "la actualización falló", "cập nhật thất bại", "ошибка обновления" },
@@ -3163,12 +3167,30 @@ finally {
         std::string latestVersion;
     } pendingUpdateNotice;
 
-    bool showUpdatePopup() {
-        if (pendingUpdateNotice.isShown || pendingUpdateNotice.urlText.empty()) {
+    // the status line on the settings page; does nothing while the panel is not there
+    void showPanelStatus(std::string const& text, bool ok, float seconds);
+
+    // true from a press of the update button until its answer is on screen. main thread only
+    bool g_isManualUpdateCheck = false;
+
+    void finishManualUpdateCheck(std::string const& text, bool ok) {
+        if (g_isManualUpdateCheck) {
+            g_isManualUpdateCheck = false;
+            showPanelStatus(text, ok, 3.f);
+        }
+    }
+
+    bool showUpdatePopup(bool wasAsked = false) {
+        // on its own it shows once and only in the main menu; the update button always gets it
+        if (pendingUpdateNotice.urlText.empty() || (pendingUpdateNotice.isShown && !wasAsked)) {
             return false;
         }
         auto* menuScene = CCScene::get();
-        if (!menuScene || !childByType<MenuLayer>(menuScene)) {
+        if (!menuScene || (!wasAsked && !childByType<MenuLayer>(menuScene))) {
+            return false;
+        }
+        // the panel may have been closed since the button was pressed: never cover a running level
+        if (auto* gameLayer = GameManager::get()->m_playLayer; gameLayer && !gameLayer->m_isPaused) {
             return false;
         }
         pendingUpdateNotice.isShown = true;
@@ -3212,12 +3234,14 @@ finally {
         pendingUpdateNotice.installedVersion = installedVersion;
         pendingUpdateNotice.latestVersion = latestVersion;
         pendingUpdateNotice.urlText = updateUrlText;
-        showUpdatePopup();
+        bool const wasAsked = g_isManualUpdateCheck;
+        finishManualUpdateCheck("", true);
+        showUpdatePopup(wasAsked);
     }
 
     void checkUpdateTag(bool isLoud, std::string const& installedVersion, std::string const& latestVersion) {
         async::spawn(
-            web::WebRequest().get(tagUrlFor(latestVersion, false)),
+            web::WebRequest().timeout(asp::Duration::fromSecs(15)).get(tagUrlFor(latestVersion, false)),
             // every UI touch and say() below is queued to the main thread: this
             // callback runs on a web worker, and creating popup nodes (or
             // reading/modifying UI state) off the main thread races the render
@@ -3230,7 +3254,7 @@ finally {
                     return;
                 }
                 async::spawn(
-                    web::WebRequest().get(tagUrlFor(latestVersion, true)),
+                    web::WebRequest().timeout(asp::Duration::fromSecs(15)).get(tagUrlFor(latestVersion, true)),
                     [isLoud, installedVersion, latestVersion](web::WebResponse prefixedResponse) {
                         if (tagPageExists(prefixedResponse)) {
                             geode::queueInMainThread([installedVersion, latestVersion] {
@@ -3238,6 +3262,9 @@ finally {
                             });
                             return;
                         }
+                        geode::queueInMainThread([latestVersion] {
+                            finishManualUpdateCheck(trFormat(tr("v{0} is not ready yet"), latestVersion), false);
+                        });
                         if (isLoud) {
                             geode::queueInMainThread([latestVersion] {
                                 say("version check: v{} is in version.txt but the tag is not pushed yet, not showing an update", latestVersion);
@@ -3254,7 +3281,7 @@ finally {
         static bool hasChecked = false;
         static auto lastCheckTime = std::chrono::steady_clock::now() - std::chrono::minutes(11);
         auto currentTime = std::chrono::steady_clock::now();
-        if (hasChecked && currentTime - lastCheckTime < std::chrono::minutes(10)) {
+        if (!g_isManualUpdateCheck && hasChecked && currentTime - lastCheckTime < std::chrono::minutes(10)) {
             return;
         }
         hasChecked = true;
@@ -3262,12 +3289,16 @@ finally {
 
         auto installedVersion = cleanVersion(Mod::get()->getVersion().toVString());
         async::spawn(
-            web::WebRequest().get(VERSION_URL),
+            web::WebRequest().timeout(asp::Duration::fromSecs(15)).get(VERSION_URL),
             // say() touches UI/settings state: this callback runs on a web
             // worker, so every say() is queued to the main thread (the
             // download callbacks below already do this)
             [isLoud, installedVersion](web::WebResponse webResponse) {
+                auto const checkFailed = [] {
+                    geode::queueInMainThread([] { finishManualUpdateCheck(tr("update check failed"), false); });
+                };
                 if (!webResponse.ok()) {
+                    checkFailed();
                     if (isLoud) {
                         int code = webResponse.code();
                         geode::queueInMainThread([code, installedVersion] {
@@ -3279,6 +3310,7 @@ finally {
 
                 auto responseBody = webResponse.string();
                 if (!responseBody.isOk()) {
+                    checkFailed();
                     if (isLoud) {
                         geode::queueInMainThread([] {
                             say("version check failed: empty response");
@@ -3289,6 +3321,7 @@ finally {
 
                 auto latestVersion = cleanVersion(responseBody.unwrap());
                 if (latestVersion.empty()) {
+                    checkFailed();
                     if (isLoud) {
                         geode::queueInMainThread([] {
                             say("version check: version.txt is empty");
@@ -3298,6 +3331,9 @@ finally {
                 }
 
                 if (!isNewerVersion(latestVersion, installedVersion)) {
+                    geode::queueInMainThread([installedVersion] {
+                        finishManualUpdateCheck(trFormat(tr("up to date (v{0})"), installedVersion), true);
+                    });
                     if (isLoud) {
                         geode::queueInMainThread([installedVersion] {
                             say("version check: up to date (v{})", installedVersion);
@@ -3309,6 +3345,16 @@ finally {
                 checkUpdateTag(isLoud, installedVersion, latestVersion);
             }
         );
+    }
+
+    void checkForUpdatesNow() {
+        if (g_isManualUpdateCheck) {
+            return;
+        }
+        g_isManualUpdateCheck = true;
+        // longer than the requests may take, so it stays until the answer replaces it
+        showPanelStatus(tr("checking for updates..."), true, 60.f);
+        checkForUpdates(true);
     }
 
 #ifdef _WIN32
@@ -6699,6 +6745,7 @@ finally {
         void openPanel();
         void closePanel();
         void togglePanel();
+        void setConfigStatus(std::string const& text, bool ok, float seconds = 2.f);
         void setPauseMenuActive(bool active) {
             m_inPauseMenu = active;
             refreshLauncher();
@@ -6748,6 +6795,7 @@ finally {
             OrbToggle,
             OrbAuto,
             ReplayTutorial,
+            CheckUpdates,
             Credits,
             ModeIcon,
             ModeIconAdd,
@@ -6776,7 +6824,6 @@ finally {
         void exportConfig();
         void importConfig();
         void updateModeIcons();
-        void setConfigStatus(std::string const& text, bool ok);
         void layout();
         void layoutLauncherButton();
         CCPoint defaultLauncherPosition() const;
@@ -6979,6 +7026,7 @@ finally {
         CCNode* m_importButton = nullptr;
         CCNode* m_exportButton = nullptr;
         CCNode* m_tutorialButton = nullptr;
+        CCNode* m_updateButton = nullptr;
         CCNode* m_creditsButton = nullptr;
         CCNode* m_creditsLayer = nullptr;
         CCNode* m_logLayer = nullptr;
@@ -7211,6 +7259,7 @@ finally {
         m_importButton = nullptr;
         m_exportButton = nullptr;
         m_tutorialButton = nullptr;
+        m_updateButton = nullptr;
         m_creditsButton = nullptr;
         m_creditsLayer = nullptr;
         m_logExpandButton = nullptr;
@@ -7952,11 +8001,13 @@ finally {
         m_importButton = makeDeckButton(m_deck, configButtonRect(0), tr("import"), false, false, SETTINGS_BUTTON_SCALE, false, "download.png"_spr, 14.f);
         m_exportButton = makeDeckButton(m_deck, configButtonRect(1), tr("export"), false, false, SETTINGS_BUTTON_SCALE, false, "upload.png"_spr, 14.f);
         m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, true, "graduation-cap.png"_spr, 14.f);
+        m_updateButton = makeDeckButton(m_deck, configButtonRect(3), tr("update"), false, false, SETTINGS_BUTTON_SCALE, true, "sparkles.png"_spr, 14.f);
 
         m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
         if (m_configStatusLabel) {
             m_configStatusLabel->setAnchorPoint(CCPoint(1.f, 0.5f));
-            m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT, CONFIG_BUTTON_Y));
+            // the free end of the short seasonal row: the buttons take up their own row
+            m_configStatusLabel->setPosition(CCPoint(CONTENT_RIGHT, SEASONAL_SWATCH_Y));
             m_deck->addChild(m_configStatusLabel, 3);
         }
 
@@ -8881,6 +8932,7 @@ finally {
         if (m_importButton) { m_importButton->setVisible(showSettings); }
         if (m_exportButton) { m_exportButton->setVisible(showSettings); }
         if (m_tutorialButton) { m_tutorialButton->setVisible(showSettings); }
+        if (m_updateButton) { m_updateButton->setVisible(showSettings); }
         if (m_creditsButton) { m_creditsButton->setVisible(showSettings); }
         if (m_configStatusLabel) { m_configStatusLabel->setVisible(showSettings); }
         for (int i = 0; i < SETTINGS_CELL_COUNT; ++i) {
@@ -9950,7 +10002,8 @@ finally {
         }
         m_popupHidden = popupOpen;
         setVisible(!popupOpen);
-        setTouchEnabled(!popupOpen && isMobileHost());
+        // on desktop the open panel takes touches as well, and has to get them back afterwards
+        setTouchEnabled(!popupOpen && (isMobileHost() || m_isOpen));
         if (desktopControlsActive()) {
             setMouseEnabled(!popupOpen && m_isOpen);
         }
@@ -11525,6 +11578,10 @@ finally {
                 if (stageSlot) { *stageSlot = 2; }
                 return HitTarget::ReplayTutorial;
             }
+            if (configButtonRect(3).containsPoint(point)) {
+                if (stageSlot) { *stageSlot = 3; }
+                return HitTarget::CheckUpdates;
+            }
         }
         if (CCRect(DISMISS_X, DISMISS_Y, DISMISS_WIDTH, DISMISS_HEIGHT).containsPoint(point)) {
             return HitTarget::Dismiss;
@@ -11607,6 +11664,7 @@ finally {
             case HitTarget::ImportConfig: return m_importButton;
             case HitTarget::ExportConfig: return m_exportButton;
             case HitTarget::ReplayTutorial: return m_tutorialButton;
+            case HitTarget::CheckUpdates: return m_updateButton;
             case HitTarget::Credits: return m_creditsButton;
             case HitTarget::Tab:
                 // the pill/grab highlight is the tab press feedback; scaling the whole
@@ -11809,6 +11867,9 @@ finally {
             case HitTarget::Logo:
                 startTutorial();
                 break;
+            case HitTarget::CheckUpdates:
+                checkForUpdatesNow();
+                break;
             case HitTarget::TutorialSkip:
             case HitTarget::TutorialNext:
             case HitTarget::TutorialStyleClassic:
@@ -11858,17 +11919,18 @@ finally {
         }
     }
 
-    void AfterflowOverlay::setConfigStatus(std::string const& text, bool ok) {
+    void AfterflowOverlay::setConfigStatus(std::string const& text, bool ok, float seconds) {
         if (!m_configStatusLabel) {
             return;
         }
         m_configStatusLabel->stopAllActions();
         m_configStatusLabel->setString(uiText(text).c_str());
-        fitLabelToWidth(m_configStatusLabel, 180.f);
+        m_configStatusLabel->setScale(SETTINGS_NAME_SCALE * getUIFontScale());
+        fitLabelToWidth(m_configStatusLabel, 300.f);
         m_configStatusLabel->setColor(ok ? accentColor() : warningColor());
         m_configStatusLabel->setOpacity(255);
         m_configStatusLabel->runAction(CCSequence::create(
-            CCDelayTime::create(2.0f),
+            CCDelayTime::create(seconds),
             CallFuncExt::create([this] {
                 if (m_configStatusLabel) {
                     m_configStatusLabel->setString(uiText("").c_str());
@@ -12343,6 +12405,12 @@ finally {
         }
         g_afterflowOverlay = nullptr;
         g_afterflowOverlayScene = nullptr;
+    }
+
+    void showPanelStatus(std::string const& text, bool ok, float seconds) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->setConfigStatus(text, ok, seconds);
+        }
     }
 
     void refreshAfterflowOverlay() {

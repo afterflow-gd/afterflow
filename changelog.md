@@ -1,3 +1,15 @@
+# v2.30.7
+## Added
+- Update button in settings: checks for a new version right away and tells you if you are up to date.
+- The update alert can also show inside a level when you press the button, but never while you are playing.
+
+## Changed
+- Status messages in settings, like exported to clipboard, now show to the right of the seasonal themes.
+- Each step of an update check gives up after 15 seconds.
+
+## Fixed
+- On PC, closing a popup while the Afterflow menu was open could leave the menu ignoring clicks.
+
 # v2.30.6
 ## Added
 - Seasonal themes, in their own row below the gradients: christmas, evergreen, candy cane, snowfall and blizzard.

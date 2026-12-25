@@ -105,11 +105,15 @@ jobs:
             echo "# Afterflow V${tag#v}"
             echo ""
             echo "## Added"
-            echo "+ Seasonal themes, in their own row below the gradients: christmas, evergreen, candy cane, snowfall and blizzard."
-            echo "+ Falling snow inside the panel on all five seasonal themes."
+            echo "+ Update button in settings: checks for a new version right away and tells you if you are up to date."
+            echo "+ The update alert can also show inside a level when you press the button, but never while you are playing."
             echo ""
             echo "## Changed"
-            echo "* The theme rows in settings sit slightly closer together to make room for the new one."
+            echo "* Status messages in settings, like exported to clipboard, now show to the right of the seasonal themes."
+            echo "* Each step of an update check gives up after 15 seconds."
+            echo ""
+            echo "## Fixed"
+            echo "* On PC, closing a popup while the Afterflow menu was open could leave the menu ignoring clicks."
           } > notes.md
           cat notes.md
 
