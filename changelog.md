@@ -1,3 +1,11 @@
+# v2.30.5
+## Fixed
+- Opening and quickly closing the Afterflow menu in a level no longer freezes the game: the level resumes, and the pause menu and exiting work again.
+- Closing and quickly reopening the menu no longer leaves the level stuck on pause.
+
+## Changed
+- Afterflow only resumes a level that it paused itself.
+
 # v2.30.4
 ## Added
 - Custom stages can be renamed: select one and type in the rename box, so c1 can be called blatant.

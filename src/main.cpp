@@ -12092,10 +12092,23 @@ finally {
         refresh();
     }
 
-    void AfterflowOverlay::pauseForPanel() {
+    // the level on screen, or null when there is none or it is on its way out. isRunning() cannot
+    // answer this: pauseGame() runs the layer's onExit, so a paused level never counts as running
+    PlayLayer* levelOnScreen() {
         auto* manager = GameManager::get();
         auto* gameLayer = manager ? manager->m_playLayer : nullptr;
-        if (!gameLayer || !gameLayer->isRunning()) {
+        auto* scene = CCScene::get();
+        for (CCNode* node = gameLayer; node; node = node->getParent()) {
+            if (node == scene) {
+                return gameLayer;
+            }
+        }
+        return nullptr;
+    }
+
+    void AfterflowOverlay::pauseForPanel() {
+        auto* gameLayer = levelOnScreen();
+        if (!gameLayer) {
             m_didPauseForPanel = false;
             return;
         }
@@ -12107,10 +12120,15 @@ finally {
             if (!m_resumeDeferred) {
                 m_didPauseForPanel = false;
             }
+            m_resumeDeferred = false;
             return;
         }
-        m_didPauseForPanel = true;
         gameLayer->pauseGame(false);
+        // the game can refuse to pause, for example once the level is complete
+        m_didPauseForPanel = gameLayer->m_isPaused;
+        if (!m_didPauseForPanel) {
+            return;
+        }
         removePauseLayers();
         if (m_pauseRemovalScheduled) {
             return;
@@ -12137,9 +12155,8 @@ finally {
             return;
         }
         m_didPauseForPanel = false;
-        auto* manager = GameManager::get();
-        auto* gameLayer = manager ? manager->m_playLayer : nullptr;
-        if (!gameLayer || !gameLayer->isRunning() || !gameLayer->m_isPaused) {
+        auto* gameLayer = levelOnScreen();
+        if (!gameLayer || !gameLayer->m_isPaused) {
             return;
         }
         gameLayer->resume();
