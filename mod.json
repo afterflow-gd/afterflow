@@ -357,12 +357,6 @@
         "ios"
       ]
     },
-    "ghost-preview": {
-      "type": "bool",
-      "name": "ghost preview",
-      "description": "show a slow-motion ghost replay of buffered orb clicks while you keep playing at full speed",
-      "default": true
-    },
     "migrate-v231": {
       "type": "bool",
       "name": "migrate v2.3.1 mobile defaults",
@@ -372,15 +366,6 @@
         "android",
         "ios"
       ]
-    },
-    "ghost-preview-speed": {
-      "type": "float",
-      "name": "ghost preview speed",
-      "description": "playback speed of the ghost preview relative to normal speed (lower is slower)",
-      "default": 0.25,
-      "min": 0.05,
-      "max": 1.0,
-      "step": 0.05
     }
   }
 }

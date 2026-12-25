@@ -739,28 +739,7 @@ namespace {
         int inputTickIndex = 0;
         std::vector<ProbeOrb> probeOrbCandidates;
         bool isProbing = false;
-        bool ghostPreviewEnabled = false;
-        float ghostPreviewSpeed = 0.25f;
         int lastOrbDelayTicks = 0;
-        struct PreviewFrame {
-            CCPoint pos1;
-            float rot1 = 0.f;
-            CCPoint pos2;
-            float rot2 = 0.f;
-            bool hasSecond = false;
-            int mode1 = 0;
-            int mode2 = 0;
-        };
-        std::vector<PreviewFrame> previewTrail;
-        bool recordingGhost = false;
-        bool previewActive = false;
-        float previewClockTicks = 0.f;
-        int previewPressTick = -1;
-        int previewTintState = 0;
-        int previewMode1 = -1;
-        int previewMode2 = -1;
-        PlayerObject* previewGhost1 = nullptr;
-        PlayerObject* previewGhost2 = nullptr;
         bool driftCheckEnabled = false;
         std::vector<CCPoint>* recordedPath = nullptr;
         CCDrawNode* pathDrawNode = nullptr;
@@ -776,9 +755,6 @@ namespace {
         bool inOrbBoost = false;
         bool orbBoostAllowed = false;
     } state;
-
-    void dropPreviewGhosts(bool detachFromParent = true);
-    void advanceGhostPreview(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, float deltaTime);
 
     HoldStats tapHoldHistory, robotHoldHistory, waveHoldHistory, waveGapHistory;
     int currentTick = 0;
@@ -3450,10 +3426,7 @@ finally {
     }
 
     bool isGhost(PlayerObject* playerObject) {
-        // preview ghosts are real PlayerObjects too: death/checkpoint/trigger hooks
-        // gated on this must skip them exactly like the simulation ghosts
-        return playerObject && (playerObject == state.ghostPlayer1 || playerObject == state.ghostPlayer2
-            || playerObject == state.previewGhost1 || playerObject == state.previewGhost2);
+        return playerObject && (playerObject == state.ghostPlayer1 || playerObject == state.ghostPlayer2);
     }
 
     void resetPending() {
@@ -3467,9 +3440,6 @@ finally {
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
         state.retapTick = -1;
-        if (!state.recordingGhost) {
-            dropPreviewGhosts();
-        }
     }
 
     void readSettings() {
@@ -3519,8 +3489,6 @@ finally {
         state.waveVersion46Mode = false;
         state.waveMarginEnabled = true;
         state.orbWindowTicks = 10;
-        state.ghostPreviewEnabled = Mod::get()->getSettingValue<bool>("ghost-preview");
-        state.ghostPreviewSpeed = std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("ghost-preview-speed")), 0.05f, 1.f);
         state.performanceMode = false;
         state.userBudgetMilliseconds = 8.0;
         state.wasAutoReleased = false;
@@ -11883,7 +11851,6 @@ finally {
         state.ghostsPendingCreate = false;
         state.ghostsPendingAge = 0;
         GhostTeardownGuard teardownGuard;
-        dropPreviewGhosts(detachFromParent);
         // null the slots before teardown so a re-entrant reset hook cannot
         // double-release; their spawned siblings are detached first (see
         // detachGhostParticleSiblings) and the render layer below then drops
@@ -12288,10 +12255,8 @@ finally {
         ghostPlayer->m_dashRing = ownDashRing;
         ghostPlayer->m_robotFire = ownRobotFire;
         // copyAttributes' mode toggles can re-show art via updatePlayerArt;
-        // sim ghosts must stay invisible (preview ghosts go visible on purpose)
-        if (ghostPlayer == state.ghostPlayer1 || ghostPlayer == state.ghostPlayer2) {
-            hideGhostArt(ghostPlayer);
-        }
+        // ghosts must stay invisible
+        hideGhostArt(ghostPlayer);
         ghostPlayer->m_playEffects = false;
         ghostPlayer->setScale(realPlayer->getScale());
         ghostPlayer->setContentSize(realPlayer->getContentSize());
@@ -12455,8 +12420,7 @@ finally {
         ghostPlayer->m_canPlaceCheckpoint = realPlayer->m_canPlaceCheckpoint;
         ghostPlayer->m_quickCheckpointMode = realPlayer->m_quickCheckpointMode;
         ghostPlayer->m_onFlyCheckpointTries = realPlayer->m_onFlyCheckpointTries;
-        // never alias the real player's pending checkpoint object into a ghost: a
-        // preview ghost runs outside simulation suppression and could act on it
+        // never alias the real player's pending checkpoint object into a ghost
         ghostPlayer->m_pendingCheckpoint = nullptr;
 
         ghostPlayer->m_lastGroundObject = realPlayer->m_lastGroundObject;
@@ -12639,8 +12603,6 @@ finally {
         int gapTicks = 4;
     };
 
-    int previewModeOf(PlayerObject* player);
-
     int simulate(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int delayTicks, bool isDown, int horizonTicks, int releaseAfterTicks,
         int stopAtTick, SimEnd* simulationEnd) {
         if (!simulationEnd) {
@@ -12806,17 +12768,6 @@ finally {
                     }
                 }
             }
-            if (state.recordingGhost && state.ghostPlayer1) {
-                state.previewTrail.push_back({ state.ghostPlayer1->getPosition(), state.ghostPlayer1->getRotation(), CCPoint(0.f, 0.f), 0.f, false });
-                auto& frame = state.previewTrail.back();
-                frame.mode1 = previewModeOf(state.ghostPlayer1);
-                if (isSecondPlayer && state.ghostPlayer2) {
-                    frame.pos2 = state.ghostPlayer2->getPosition();
-                    frame.rot2 = state.ghostPlayer2->getRotation();
-                    frame.hasSecond = true;
-                    frame.mode2 = previewModeOf(state.ghostPlayer2);
-                }
-            }
             if (state.hasGhostDied) {
                 hasDied = true;
                 break;
@@ -12938,307 +12889,6 @@ finally {
         }
         for (auto* node : siblings) {
             node->removeFromParentAndCleanup(true);
-        }
-    }
-
-    void dropPreviewGhosts(bool detachFromParent) {
-        GhostTeardownGuard teardownGuard;
-        // null the slots BEFORE any teardown: a vanilla destructor hook that
-        // re-enters here must not double-release the same ghost
-        PlayerObject* outgoing1 = state.previewGhost1;
-        PlayerObject* outgoing2 = state.previewGhost2;
-        state.previewGhost1 = nullptr;
-        state.previewGhost2 = nullptr;
-        // clear the trail/state BEFORE releasing either ghost: a destructor
-        // hook that re-enters advanceGhostPreview during release() must see
-        // "no preview", not an active preview with null ghosts - otherwise it
-        // creates a ghost parented to a dying layer whose slot then dangles
-        // into the next level and is derefed freed at the next drop
-        state.previewTrail.clear();
-        state.previewActive = false;
-        state.previewClockTicks = 0.f;
-        state.previewPressTick = -1;
-        state.previewTintState = 0;
-        state.previewMode1 = -1;
-        state.previewMode2 = -1;
-        for (auto* ghost : { outgoing1, outgoing2 }) {
-            if (ghost) {
-                ghost->stopAllActions();
-                if (detachFromParent) {
-                    detachGhostParticleSiblings(ghost);
-                    // the preview ghost's m_mainLayer (batch nodes and toggle
-                    // subtrees) is parented to the real game layer: detach it
-                    // too or every preview leaks a zombie subtree into the
-                    // live layer for the rest of the session
-                    if (auto* mainLayer = ghost->m_mainLayer) {
-                        nullGhostFieldsInSubtree(ghost, mainLayer);
-                        if (mainLayer->getParent() && mainLayer->getParent() != ghost) {
-                            mainLayer->removeFromParentAndCleanup(true);
-                        }
-                    }
-                }
-                if (!detachFromParent) {
-                    ghost->setVisible(false);
-                }
-                else if (ghost->getParent()) {
-                    ghost->removeFromParentAndCleanup(true);
-                }
-                ghost->release();
-            }
-        }
-    }
-
-    int previewModeOf(PlayerObject* player) {
-        if (!player) {
-            return 0;
-        }
-        if (player->m_isShip) { return 1; }
-        if (player->m_isBall) { return 2; }
-        if (player->m_isBird) { return 3; }
-        if (player->m_isDart) { return 4; }
-        if (player->m_isRobot) { return 5; }
-        if (player->m_isSpider) { return 6; }
-        if (player->m_isSwing) { return 7; }
-        return 0;
-    }
-
-    void applyPreviewMode(PlayerObject* ghost, int mode) {
-        if (!ghost) {
-            return;
-        }
-        // the toggles run vanilla code that touches level objects: run them
-        // suppressed like a simulation so death/checkpoint/trigger hooks skip
-        // this ghost, and never call update(0.f) afterwards (vanilla update
-        // divides by dt in its ship/bird/wave branches, and its spawned effects
-        // land as unswept siblings under the live game layer)
-        bool const wasSimulating = state.isSimulating;
-        state.isSimulating = true;
-        switch (mode) {
-            case 1: ghost->toggleFlyMode(true, true); break;
-            case 2: ghost->toggleRollMode(true, true); break;
-            case 3: ghost->toggleBirdMode(true, true); break;
-            case 4: ghost->toggleDartMode(true, true); break;
-            case 5: ghost->toggleRobotMode(true, true); break;
-            case 6: ghost->toggleSpiderMode(true, true); break;
-            case 7: ghost->toggleSwingMode(true, true); break;
-            default:
-                ghost->toggleFlyMode(false, true);
-                ghost->toggleBirdMode(false, true);
-                ghost->toggleDartMode(false, true);
-                ghost->toggleRollMode(false, true);
-                ghost->toggleRobotMode(false, true);
-                ghost->toggleSpiderMode(false, true);
-                ghost->toggleSwingMode(false, true);
-                break;
-        }
-        state.isSimulating = wasSimulating;
-        // a toggle hook may have re-entered a reset path and dropped (and
-        // freed) this ghost: the slot no longer pointing at it is the only
-        // safe liveness check left before dereferencing it
-        if (state.previewGhost1 != ghost && state.previewGhost2 != ghost) {
-            return;
-        }
-        ghost->updatePlayerArt();
-        ghost->unscheduleUpdate();
-        ghost->stopAllActions();
-        log::info("preview ghost form -> {}", mode);
-    }
-
-    PlayerObject* makePreviewGhost(PlayLayer* gameLayer, PlayerObject* realPlayer, PlayerObject** ghostSlot, ccColor3B tint) {
-        if (!*ghostSlot) {
-            g_ghostUnderConstruction = true;
-            auto* ghost = PlayerObject::create(1, 1, gameLayer, gameLayer, true);
-            g_ghostUnderConstruction = false;
-            if (!ghost) {
-                return nullptr;
-            }
-            ghost->retain();
-            ghost->m_playEffects = false;
-            ghost->unscheduleUpdate();
-            ghost->stopAllActions();
-            gameLayer->addChild(ghost, 100000);
-            *ghostSlot = ghost;
-        }
-        else {
-            // between previews the reused ghost accumulated effect siblings in
-            // the layer and its dict: detach and empty both so repeated
-            // previews cannot grow orphan nodes in the live layer all session
-            detachGhostParticleSiblings(*ghostSlot);
-            if ((*ghostSlot)->m_particleSystems) {
-                (*ghostSlot)->m_particleSystems->removeAllObjects();
-            }
-        }
-        copyState(*ghostSlot, realPlayer);
-        (*ghostSlot)->unscheduleUpdate();
-        (*ghostSlot)->stopAllActions();
-        (*ghostSlot)->CCNode::setVisible(true);
-        (*ghostSlot)->setColor(tint);
-        (*ghostSlot)->setOpacity(190);
-        return *ghostSlot;
-    }
-
-    void recordGhostPreview(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int delayTicks, bool isDown, int horizonTicks, int releaseAfterTicks) {
-        state.previewTrail.clear();
-        state.recordingGhost = true;
-        SimEnd recordEnd;
-        simulate(gameLayer, player1, player2, isDual, delayTicks, isDown, horizonTicks, releaseAfterTicks, horizonTicks, &recordEnd);
-        state.recordingGhost = false;
-        state.previewPressTick = state.pressOrbTick;
-        state.previewClockTicks = 0.f;
-        state.previewTintState = 0;
-        state.previewMode1 = -1;
-        state.previewMode2 = -1;
-        state.previewActive = !state.previewTrail.empty();
-        if (state.previewActive) {
-            std::string modeLog;
-            int prevMode = state.previewTrail.front().mode1;
-            modeLog += std::to_string(prevMode);
-            for (size_t i = 1; i < state.previewTrail.size(); ++i) {
-                if (state.previewTrail[i].mode1 != prevMode) {
-                    prevMode = state.previewTrail[i].mode1;
-                    modeLog += "->" + std::to_string(prevMode) + "@" + std::to_string(i);
-                }
-            }
-            log::info("preview trail {} frames press@{} modes {}", state.previewTrail.size(), state.previewPressTick, modeLog);
-        }
-    }
-
-    void advanceGhostPreview(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, float deltaTime) {
-        // disabled means disabled: with the preview off, drop any recorded
-        // ghost immediately instead of replaying the last trail forever
-        // (recording was gated, advancing was not)
-        if (!state.ghostPreviewEnabled) {
-            if (state.previewActive || state.previewGhost1 || state.previewGhost2) {
-                dropPreviewGhosts();
-            }
-            return;
-        }
-        if (!state.previewActive && (state.previewGhost1 || state.previewGhost2)) {
-            dropPreviewGhosts();
-        }
-        if (!state.previewActive || state.previewTrail.empty() || !player1) {
-            return;
-        }
-        if (player1->m_isDead || gameLayer->m_isPaused) {
-            dropPreviewGhosts();
-            return;
-        }
-        if (state.previewGhost1 && state.previewGhost1->getParent() != gameLayer) {
-            // dropPreviewGhosts clears the trail: fall through would read back() on
-            // an empty vector (UB). Bail out; the next record rebuilds the preview.
-            dropPreviewGhosts();
-            return;
-        }
-        if (!state.previewGhost1 && !makePreviewGhost(gameLayer, player1, &state.previewGhost1, ccc3(90, 210, 255))) {
-            state.previewActive = false;
-            return;
-        }
-        // the trail may have been cleared by a reset hook the toggles above re-entered
-        if (state.previewTrail.empty() || !state.previewGhost1) {
-            dropPreviewGhosts();
-            return;
-        }
-        // capture hasSecond now: the ghost2 teardown below can re-enter a
-        // reset path that clears the trail, and back() on the empty trail
-        // afterwards would be UB (this exact site was missed by the earlier
-        // re-entrancy guards at the other back() reads)
-        bool const trailHasSecond = state.previewTrail.back().hasSecond;
-        if (!trailHasSecond && state.previewGhost2) {
-            GhostTeardownGuard teardownGuard;
-            auto* outgoing = state.previewGhost2;
-            state.previewGhost2 = nullptr;
-            detachGhostParticleSiblings(outgoing);
-            if (auto* mainLayer = outgoing->m_mainLayer) {
-                nullGhostFieldsInSubtree(outgoing, mainLayer);
-                if (mainLayer->getParent() && mainLayer->getParent() != outgoing) {
-                    mainLayer->removeFromParentAndCleanup(true);
-                }
-            }
-            outgoing->removeFromParentAndCleanup(true);
-            outgoing->release();
-            if (state.previewTrail.empty() || !state.previewGhost1) {
-                dropPreviewGhosts();
-                return;
-            }
-        }
-        if (trailHasSecond && isDual && player2 && !state.previewGhost2) {
-            makePreviewGhost(gameLayer, player2, &state.previewGhost2, ccc3(255, 170, 80));
-            if (state.previewTrail.empty() || !state.previewGhost1) {
-                dropPreviewGhosts();
-                return;
-            }
-        }
-        if (!std::isfinite(deltaTime) || deltaTime <= 0.f) {
-            dropPreviewGhosts();
-            return;
-        }
-        float tickSeconds = (state.tickLengthSeconds > 0.0001f && std::isfinite(state.tickLengthSeconds)) ? state.tickLengthSeconds : TICK_DURATION;
-        state.previewClockTicks += (deltaTime * state.ghostPreviewSpeed) / std::max(tickSeconds, 0.0001f);
-        if (!std::isfinite(state.previewClockTicks) || state.previewClockTicks < 0.f || state.previewTrail.size() < 2) {
-            // a NaN clock (hitch-frame dt poisoning the tick EMA) makes the size_t
-            // cast below undefined; drop the preview instead of reading wild memory
-            dropPreviewGhosts();
-            return;
-        }
-        size_t lastIndex = state.previewTrail.size() - 1;
-        float clock = std::clamp(state.previewClockTicks, 0.f, static_cast<float>(lastIndex));
-        if (clock >= static_cast<float>(lastIndex)) {
-            // a copy, not a reference: the setters below can re-enter hooks
-            // that replace the trail
-            auto const frame = state.previewTrail[lastIndex];
-            setGhostPosition(state.previewGhost1, frame.pos1);
-            state.previewGhost1->setRotation(frame.rot1);
-            if (state.previewGhost2 && frame.hasSecond) {
-                setGhostPosition(state.previewGhost2, frame.pos2);
-                state.previewGhost2->setRotation(frame.rot2);
-            }
-            dropPreviewGhosts();
-            return;
-        }
-        size_t index = static_cast<size_t>(clock);
-        float frac = clock - static_cast<float>(index);
-        // copies, not references: applyPreviewMode below runs vanilla code that can
-        // re-enter reset hooks and clear/reallocate the trail mid-frame
-        auto const frameA = state.previewTrail[index];
-        auto const frameB = state.previewTrail[index + 1];
-        setGhostPosition(state.previewGhost1, CCPoint(
-            frameA.pos1.x + (frameB.pos1.x - frameA.pos1.x) * frac,
-            frameA.pos1.y + (frameB.pos1.y - frameA.pos1.y) * frac));
-        state.previewGhost1->setRotation(frameA.rot1 + (frameB.rot1 - frameA.rot1) * frac);
-        if (state.previewGhost2 && frameA.hasSecond) {
-            setGhostPosition(state.previewGhost2, CCPoint(
-                frameA.pos2.x + (frameB.pos2.x - frameA.pos2.x) * frac,
-                frameA.pos2.y + (frameB.pos2.y - frameA.pos2.y) * frac));
-            state.previewGhost2->setRotation(frameA.rot2 + (frameB.rot2 - frameA.rot2) * frac);
-        }
-        int tintState = (state.previewPressTick >= 0 && static_cast<int>(index) >= state.previewPressTick - 1 && static_cast<int>(index) <= state.previewPressTick + 2) ? 2 : 1;
-        if (frameA.mode1 != state.previewMode1) {
-            applyPreviewMode(state.previewGhost1, frameA.mode1);
-            state.previewMode1 = frameA.mode1;
-            if (!state.previewGhost1) {
-                return;
-            }
-            state.previewGhost1->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(90, 210, 255));
-            state.previewGhost1->setOpacity(190);
-        }
-        if (state.previewGhost2 && frameA.hasSecond && frameA.mode2 != state.previewMode2) {
-            applyPreviewMode(state.previewGhost2, frameA.mode2);
-            state.previewMode2 = frameA.mode2;
-            if (!state.previewGhost2) {
-                return;
-            }
-            state.previewGhost2->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(255, 170, 80));
-            state.previewGhost2->setOpacity(190);
-        }
-        if (!state.previewGhost1) {
-            return;
-        }
-        if (tintState != state.previewTintState) {
-            state.previewTintState = tintState;
-            state.previewGhost1->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(90, 210, 255));
-            if (state.previewGhost2) {
-                state.previewGhost2->setColor(tintState == 2 ? ccc3(255, 230, 90) : ccc3(255, 170, 80));
-            }
         }
     }
 
@@ -14004,9 +13654,6 @@ finally {
                 queueInput(candidateDelay - earlyTicks, isDown);
                 state.orbHoldFloorTicks = state.orbAlignedHoldTicks > 0 ? state.orbAlignedHoldTicks : (releaseAfterTicks > 0 ? releaseAfterTicks : -1);
                 state.orbPressDeliveredTick = -1;
-                if (state.ghostPreviewEnabled) {
-                    recordGhostPreview(playLayer, player1, player2, isDual, candidateDelay, isDown, horizonTicks, releaseAfterTicks);
-                }
                 return true;
             }
         }
@@ -14299,15 +13946,6 @@ $on_mod(Loaded) {
         attachAfterflowOverlay(scene);
     });
     (void)sceneListener;
-    // ghost-preview had no listener: toggling it in settings left the cached
-    // state stale until the next readSettings, so the ghost kept recording
-    // and replaying after the player turned it off
-    static auto ghostPreviewListener = listenForSettingChanges<bool>("ghost-preview", [](bool enabled) {
-        state.ghostPreviewEnabled = enabled;
-        if (!enabled) {
-            dropPreviewGhosts();
-        }
-    });
     listenForSettingChanges<bool>("terminal-enabled", [](bool enabled) {
         writeTerminalFlags();
         if (!enabled) {
@@ -15038,7 +14676,7 @@ class $modify(BufEditorLayer, LevelEditorLayer) {
     void onStopPlaytest() {
         log::info("afterflow: editor onStopPlaytest, dropping ghosts");
         // the editor layer survives stop-playtest: release-only would leave zombie
-        // preview PlayerObjects in its child list for updateVisibility to walk
+        // ghost PlayerObjects in its child list for updateVisibility to walk
         dropGhosts();
         LevelEditorLayer::onStopPlaytest();
     }
@@ -15204,9 +14842,6 @@ class $modify(BufPlayerObject, PlayerObject) {
                     state.tickOutlierStreak = 0;
                 }
             }
-            if (gameLayer && !gameLayer->m_isPaused) {
-                advanceGhostPreview(gameLayer, this, gameLayer->m_player2, gameLayer->m_player2 != nullptr, deltaTime);
-            }
         }
     }
 
@@ -15246,9 +14881,6 @@ class $modify(BufPlayerObject, PlayerObject) {
         if (g_forceVanillaEffects) {
             return false;
         }
-        // preview ghosts run outside isSimulating too (they replay a recorded
-        // path, not a search): their unsuppressed effect spawns are what put
-        // orphaned nodes into the ghost's m_particleSystems in the first place.
         // the teardown/construction windows have no slot to match against (the
         // slots are nulled before teardown, assigned after construction), so
         // suppress there too instead of spawning into a dying layer
@@ -15257,7 +14889,7 @@ class $modify(BufPlayerObject, PlayerObject) {
 
     // vanilla spawn creators reachable from ghost update/toggles that were
     // not in the suppressed list: each left orphan effect nodes in the ghost
-    // layer (or, for preview ghosts, in the real layer) per simulation
+    // layer per simulation
     void addAllParticles() {
         if (!ghostEffect()) PlayerObject::addAllParticles();
     }
