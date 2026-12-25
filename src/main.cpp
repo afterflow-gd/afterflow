@@ -129,6 +129,8 @@ namespace {
     // a wave candidate costs up to four sims (the run plus three turn margins), so the
     // cap has to cover the longest 40 tick wave search and its base run
     constexpr int MAX_SIMS_PER_CLICK = 200;
+    // how much longer an orb press has to live to be delayed for it: 24 ticks are 0.1 seconds
+    constexpr int ORB_SAVE_MIN_GAIN_TICKS = 24;
     constexpr int SHIP_RECOVERY_TICKS[] = { 8, 16, 24 };
     constexpr int UFO_REFLAP_TICKS[] = { 6, 12, 18 };
 
@@ -13839,8 +13841,10 @@ finally {
 
     int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int stageDelayTicks, int* landingTick, bool protectGroundedJump) {
         int searchWindowTicks = st(std::clamp(state.orbWindowTicks, 1, 64));
-        // the longest delay this ring may get: the Orbs page window for its kind (the global
-        // window plus the tile's offset), and never more than the active stage allows
+        // how far a press that already takes its ring may be moved, and how long a learned delay
+        // is trusted: the Orbs page window for the ring's kind, never more than the active stage.
+        // an early press that would miss its ring is not held to this: it waits for the ring as
+        // long as the stage allows, or a tap let go before the ring would do nothing at all
         auto orbDelayLimitFor = [&](RingObject* ringObject) {
             int const windowTicks = st(std::clamp(state.orbWindowTicks + orbWindowOffsetForRing(ringObject), 1, 64));
             return std::min(windowTicks, stageDelayTicks);
@@ -13892,7 +13896,12 @@ finally {
         ProbeOrb* targetProbe = nullptr;
         float targetDistanceSquared = 0.f;
         int targetCloseTick = -1;
-        if (!currentUsesOrb) {
+        // an orb the player only passes at its edge is a second choice: it counts when no orb is
+        // met more squarely and the press would otherwise end in a crash
+        for (bool const allowsEdge : { false, true }) {
+            if (currentUsesOrb || targetProbe || (allowsEdge && currentResult >= horizonTicks)) {
+                break;
+            }
             for (auto& candidateProbe : state.probeOrbCandidates) {
                 if (!candidateProbe.ringObject || candidateProbe.touchDistanceSquared <= 1e-6f) {
                     continue;
@@ -13904,11 +13913,11 @@ finally {
                 if (!isAlreadyTouching && candidateProbe.closeSampleTick > probeHorizonTicks) {
                     continue;
                 }
-                if (candidateProbe.closeDistanceSquared > candidateProbe.touchDistanceSquared * (CLOSE_DISTANCE_FRACTION * CLOSE_DISTANCE_FRACTION)) {
+                if (!allowsEdge && candidateProbe.closeDistanceSquared > candidateProbe.touchDistanceSquared * (CLOSE_DISTANCE_FRACTION * CLOSE_DISTANCE_FRACTION)) {
                     continue;
                 }
 
-                if (isDashRing(candidateProbe.ringObject)) {
+                if (!allowsEdge && isDashRing(candidateProbe.ringObject)) {
                     float orbRadius = orbSpriteRadius(candidateProbe.ringObject);
                     if (candidateProbe.closeDistanceSquared > orbRadius * orbRadius * 2.25f) {
                         continue;
@@ -13933,8 +13942,19 @@ finally {
             int timingLow = std::max(1, closeTick - 1);
             int timingHigh = std::min(closeTick + st(4), orbDelayLimitFor(currentRing));
             int timingBestResult = -1;
+            // the delays around the closest point come first. when the window ends before that point,
+            // or none of them helps, the shorter ones are still worth trying
+            std::vector<int> timingDelays;
             for (int timingDelay = timingLow; timingDelay <= timingHigh; ++timingDelay) {
-                if (clickMs() > state.budgetMilliseconds) {
+                timingDelays.push_back(timingDelay);
+            }
+            size_t const closeDelayCount = timingDelays.size();
+            for (int timingDelay = 1; timingDelay < timingLow && timingDelay <= orbDelayLimitFor(currentRing); ++timingDelay) {
+                timingDelays.push_back(timingDelay);
+            }
+            for (size_t timingIndex = 0; timingIndex < timingDelays.size(); ++timingIndex) {
+                int const timingDelay = timingDelays[timingIndex];
+                if (clickMs() > state.budgetMilliseconds || (timingIndex == closeDelayCount && foundTick > 0)) {
                     break;
                 }
                 int timingResult = simulate(gameLayer, player1, player2, isDual, timingDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
@@ -13964,7 +13984,7 @@ finally {
 
             int nearBestResult = -1;
             int nearLow = std::max(1, targetCloseTick - st(20));
-            int nearHigh = std::min(targetCloseTick + st(4), orbDelayLimitFor(targetProbe->ringObject));
+            int nearHigh = std::min(targetCloseTick + st(4), stageDelayTicks);
             for (int nearDelay = nearLow; nearDelay <= nearHigh; ++nearDelay) {
                 if (clickMs() > state.budgetMilliseconds) {
                     break;
@@ -14599,6 +14619,21 @@ finally {
                               : searchDelay(playLayer, player1, player2, isDual, isDown, hasWave, horizonTicks, maxDelayTicks, releaseAfterTicks, baseDelay, &landingTick,
                                     isGroundPress);
 
+        // in the air a press is there for an orb, and what follows an orb is often the next click
+        // rather than a safe landing. so a delay that takes an orb and lives clearly longer than
+        // the press as it is counts as a save, even when it does not last the whole look-ahead
+        if (savedTick <= 0 && isGroundPress && (!isGrounded || isOrbUnderClick) && debugBestDelay > 0
+            && debugBestResult >= baseDelay + st(ORB_SAVE_MIN_GAIN_TICKS)) {
+            int const orbDelay = debugBestDelay;
+            SimEnd orbSaveEnd;
+            int const orbResult = simulate(playLayer, player1, player2, isDual, orbDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &orbSaveEnd);
+            if (orbSaveEnd == SimEnd::Ok && state.pressOrbRingObject && orbRingEnabled(state.pressOrbRingObject)
+                && orbResult >= baseDelay + st(ORB_SAVE_MIN_GAIN_TICKS)) {
+                savedTick = orbDelay;
+                landingTick = orbResult;
+            }
+        }
+
         if (savedTick <= 0) {
             say("no save: {}{} dies in {}t (max {}t, best +{}t -> {}t of {})", isDown ? "press" : "release", tickTagText, baseDelay, maxDelayTicks,
                 debugBestDelay, debugBestResult, horizonTicks);
@@ -14626,6 +14661,22 @@ finally {
                 }
                 state.hasAppliedInput = isDown;
                 return false;
+            }
+        }
+
+        // a click that takes an orb when it is played right away was meant for that orb. a delay
+        // that survives by going past the orb would make the click look like it never registered
+        if (isDown && !hasWave && !hasShip && (!isGrounded || isOrbUnderClick)) {
+            SimEnd orbCheckEnd;
+            simulate(playLayer, player1, player2, isDual, 0, true, horizonTicks, releaseAfterTicks, horizonTicks, &orbCheckEnd);
+            if (RingObject* clickedRing = state.pressOrbRingObject; clickedRing && orbCheckEnd == SimEnd::Ok) {
+                int const orbCheckTicks = std::max(state.pressOrbTick, 0) + st(8);
+                simulate(playLayer, player1, player2, isDual, savedTick, true, orbCheckTicks, releaseAfterTicks, orbCheckTicks, &orbCheckEnd);
+                if (state.pressOrbRingObject != clickedRing) {
+                    say("orb click kept: +{}t would have skipped the orb", savedTick);
+                    state.hasAppliedInput = isDown;
+                    return false;
+                }
             }
         }
 

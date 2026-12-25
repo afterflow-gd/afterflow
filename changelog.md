@@ -1,3 +1,13 @@
+# v2.30.9
+## Fixed
+- Orb clicks that did not register: an early click waits for its orb as long as the stage allows again. Since v2.30.4 it was cut off at the window on the Orbs page.
+- A click that would hit an orb is no longer delayed past that orb.
+- Orbs you only pass at the edge, dash orbs included, are no longer ignored when missing them means a crash.
+- An orb click is now saved when it keeps you alive clearly longer, even if you need another click soon after.
+
+## Changed
+- The window on the Orbs page now only limits how far a click that already hits its orb can be moved.
+
 # v2.30.8
 ## Added
 - Geode mod list switch in settings: hides Afterflow from Geode's mod list while it keeps working. Tap it again to bring it back.
