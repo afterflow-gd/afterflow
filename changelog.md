@@ -1,3 +1,23 @@
+# v2.30.11
+## Added
+- The version number next to the Afterflow title.
+- The rename box, the log and the update messages now follow the panel language.
+
+## Changed
+- New glow and shadow around the panel, the logo, popups and the pause button, without stripes or rings.
+- Round corners, circles, sliders and borders now have smooth edges.
+- The logo is sharper at small sizes and uses both colors of a gradient theme.
+- Seasonal themes have real snowflakes, and the snow is easier to read through.
+- The dot next to buffer on has the color of its text.
+
+## Fixed
+- About 45 wrong or unclear translations in Spanish, Vietnamese and Russian.
+- Russian, Vietnamese and accented letters were too small in the tab names and titles.
+- The scroll bar of the log was hidden behind its card.
+
+## Removed
+- Unused code, icons and scripts.
+
 # v2.30.10
 ## Fixed
 - Buffering stopped after you paused a level or opened the Afterflow menu, and only came back on the next attempt. It now comes back right after you resume.

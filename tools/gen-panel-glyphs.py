@@ -159,29 +159,20 @@ def weighted_face(source, weight, size):
     return face
 
 
-def find_face(source, size, samples):
-    """Pick the glyph size whose metrics best match the authored glyphs."""
+def find_face(source, weight, size, samples):
+    """Pick the glyph size whose letters are as tall as the authored ones. Width is left out:
+    the two typefaces set the same letter at different widths."""
     best = None
-    for offset in (0, -1, 1, -2, 2):
+    for candidate in range(round(size * 0.8), round(size * 1.25) + 1):
+        face = weighted_face(source, weight, candidate)
         score = 0.0
-        hits = 0
-        face = ImageFont.truetype(str(source), size + offset)
         for codepoint, glyph in samples.items():
             box = face.getbbox(chr(codepoint), anchor="ls")
-            if box is None:
-                continue
-            hits += 1
-            score += abs((box[2] - box[0]) - glyph["width"])
             score += abs((box[3] - box[1]) - glyph["height"])
-            score += abs(round(face.getlength(chr(codepoint))) - glyph["xadvance"])
-        if hits < 5:
-            continue
-        score /= hits
+        score = (score / len(samples), abs(candidate - size))
         if best is None or score < best[0]:
-            best = (score, size + offset)
-    if best is None:
-        sys.exit("{} could not be matched against the authored glyphs".format(source))
-    print("  {} at {} px (metric error {:.2f})".format(source.name, best[1], best[0]))
+            best = (score, candidate)
+    print("  {} at {} px (height error {:.2f})".format(source.name, best[1], best[0][0]))
     return best[1]
 
 
@@ -214,7 +205,7 @@ def authored_size(font):
 
 def author_samples(font):
     _, base = font_header(font)
-    picked = (65, 72, 77, 103, 111, 120, 46)
+    picked = (72, 77, 110, 111, 120)  # H M n o x: capitals and small letters without tails
     return {glyph["id"]: glyph for glyph in base if glyph["id"] in picked}
 
 
@@ -353,14 +344,12 @@ def main():
     # byte rather than as a character, so drawing the slot itself gets control pictures
     wanted = {codepoint: codepoint for codepoint in used if GLYPH_TABLE_LIMIT > codepoint >= FIRST_SLOT}
     wanted.update({slot: codepoint for codepoint, slot in slots.items()})
-    # the sizes are calibrated once, against the smaller atlas, and reused for both so the
-    # extra glyphs sit on the same baseline in either font
     for weight in {definition["weight"] for definition in FONTS}:
         weighted_face(source, weight, 64)  # fails early when the file cannot serve a weight
 
-    first = next(iter(FONTS))
-    glyph_size = find_face(source, authored_size(first), author_samples(first))
     for font in FONTS:
+        # each atlas is authored at its own size, so each one is measured by itself
+        glyph_size = find_face(source, font["weight"], authored_size(font), author_samples(font))
         added = extend(font, wanted, glyph_size)
         if MISSING:
             sys.exit("{} cannot draw {}".format(source.name, ["U+{:04X}".format(codepoint) for codepoint in MISSING]))

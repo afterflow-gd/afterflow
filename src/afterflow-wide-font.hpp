@@ -92,9 +92,7 @@ inline constexpr WideFontSlot WIDE_FONT_SLOTS[] = {
     { 7917, -7715 },
     { 7919, -7716 },
     { 7921, -7717 },
-    { 7923, -7718 },
-    { 7927, -7721 },
-    { 8212, -8005 },
+    { 8212, -8007 },
 };
 
 }  // namespace afterflow
