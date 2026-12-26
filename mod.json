@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.30.11",
+  "version": "2.30.12",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -43,7 +43,6 @@
       "resources/icons/trash-2.png",
       "resources/icons/type.png",
       "resources/icons/upload.png",
-      "resources/icons/users.png",
       "resources/icons/x.png",
       "resources/OFL.txt"
     ]

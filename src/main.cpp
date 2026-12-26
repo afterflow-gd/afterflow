@@ -1324,16 +1324,10 @@ namespace {
             { "blizzard", "ventisca", "bão tuyết", "метель" },
             { "shadow toggle", "ocultar botones", "ẩn nút nổi", "скрыть кнопки" },
             // geode mod list switch
-            { "geode mod list", "lista de mods de geode", "danh sách mod geode", "список модов geode" },
-            { "shown", "visible", "hiện", "виден" },
-            { "hidden", "oculto", "ẩn", "скрыт" },
-            { "hidden from the mod list", "oculto de la lista de mods", "đã ẩn khỏi danh sách mod", "скрыт из списка модов" },
-            { "afterflow keeps working. to show it again, open this panel with {0} and tap geode mod list in settings.", "afterflow sigue funcionando. para mostrarlo de nuevo, abre este panel con {0} y toca lista de mods de geode en ajustes.", "afterflow vẫn hoạt động. để hiện lại, mở bảng này bằng {0} và chạm danh sách mod geode trong cài đặt.", "afterflow продолжает работать. чтобы вернуть его, откройте эту панель через {0} и нажмите список модов geode в настройках." },
-            { "the afterflow button", "el botón de afterflow", "nút afterflow", "кнопку afterflow" },
+            { "appear in geode modlist", "aparecer en la lista de geode", "hiện trong danh sách geode", "показывать в списке geode" },
             { "set a panel key first", "asigna antes una tecla", "hãy đặt phím mở bảng", "сначала задайте клавишу" },
             { "turn on a panel button first", "activa antes un botón", "hãy bật nút mở bảng", "сначала включите кнопку" },
             // buttons and status
-            { "credits", "créditos", "ghi công", "авторы" },
             { "import", "importar", "nhập", "импорт" },
             { "export", "exportar", "xuất", "экспорт" },
             { "tutorial", "tutorial", "hướng dẫn", "обучение" },
@@ -1383,7 +1377,6 @@ namespace {
             { "wave", "onda", "sóng", "волна" },
             { "tap a stage above to apply it", "toca una etapa arriba para aplicarla", "chạm một giai đoạn ở trên để áp dụng", "нажмите ступень выше, чтобы применить" },
             { "raw input, nothing is buffered", "entrada directa, nada se almacena", "input thô, không có gì được đệm", "прямой ввод, ничего не буферизуется" },
-            { "+ custom", "+ personalizada", "+ tùy chỉnh", "+ своя" },
             { "remove", "quitar", "xóa", "удалить" },
             { "rename", "renombrar", "đổi tên", "переименовать" },
             { "key unbound", "tecla sin asignar", "chưa gán phím", "клавиша не назначена" },
@@ -1448,11 +1441,7 @@ namespace {
             { "off (raw input)", "desactivado (entrada directa)", "tắt (input thô)", "выкл (прямой ввод)" },
             { "{} cycle -> {}", "cambio con {} -> {}", "chuyển bằng {} -> {}", "переключение {} -> {}" },
             { "buffer ready | {} | {} cycles", "búfer listo | {} | {} cambia de etapa", "bộ đệm sẵn sàng | {} | {} để đổi giai đoạn", "буфер готов | {} | {} меняет ступень" },
-            // credits
-            { "afterflow - who put it together", "afterflow - quién lo hizo", "afterflow - ai đã tạo nên", "afterflow — кто это сделал" },
-            { "creator of afterflow + original ui", "creador de afterflow + interfaz original", "người tạo ra afterflow + giao diện gốc", "автор afterflow и оригинального интерфейса" },
-            { "the liquid glass style - port of the community fork", "el estilo de vidrio líquido - port de un fork de la comunidad", "kiểu kính lỏng - bản port từ fork cộng đồng", "стиль жидкого стекла — порт форка сообщества" },
-            { "baller.w21 - mobile support and a ton of stuff", "baller.w21 - soporte móvil y muchísimas cosas más", "baller.w21 - hỗ trợ di động và rất nhiều thứ", "baller.w21 — поддержка мобильных и очень много всего" },
+            // units, names and short words
             { "tick", "tick", "tick", "тик" },
             { "ticks", "ticks", "tick", "тиков" },
             { "ticks-few", "ticks", "tick", "тика" },
@@ -1484,7 +1473,6 @@ namespace {
             { "next", "siguiente", "tiếp", "далее" },
             { "cycle stages", "cambiar etapas", "luân phiên giai đoạn", "смена ступеней" },
             { "control panel", "panel de control", "bảng điều khiển", "панель управления" },
-            { "nyxx6_1 - a ton of ideas", "nyxx6_1 - muchísimas ideas", "nyxx6_1 - rất nhiều ý tưởng", "nyxx6_1 — очень много идей" },
             // tutorial (full sentences: the card re-wraps them per language)
             { "welcome to afterflow", "bienvenido a afterflow", "chào mừng đến afterflow", "добро пожаловать в afterflow" },
             { "afterflow fixes your early clicks so they land accurately. this quick tour shows what each tab does, and you can skip it right now.", "afterflow corrige tus clics anticipados para que caigan con precisión. este tour rápido muestra qué hace cada pestaña, y puedes omitirlo ahora mismo.", "afterflow sửa những cú nhấn sớm của bạn để chúng rơi đúng lúc. chuyến tham quan nhanh này cho biết mỗi tab làm gì, và bạn có thể bỏ qua ngay bây giờ.", "afterflow исправляет ранние нажатия, чтобы они срабатывали точно. этот короткий тур покажет, что делает каждая вкладка, и его можно пропустить прямо сейчас." },
@@ -1514,7 +1502,6 @@ namespace {
             { "pick your style", "elige tu estilo", "chọn phong cách của bạn", "выберите свой стиль" },
             { "classic is solid, glass is clear, frosted is milky. tap one to try it right now.", "clásico es sólido, vidrio es transparente, esmerilado es lechoso. toca uno para probarlo ahora.", "cổ điển thì đặc, kính thì trong suốt, kính mờ thì đục. chạm vào một kiểu để thử ngay.", "классика — сплошной, стекло — прозрачный, матовый — молочный. нажмите на вариант, чтобы попробовать сейчас." },
             { "you can change it later in settings.", "puedes cambiarlo luego en ajustes.", "bạn có thể thay đổi sau trong cài đặt.", "можно изменить позже в настройках." },
-            { "credits (top right) shows who helped make this.", "créditos (arriba a la derecha) muestra quién ayudó a crear esto.", "ghi công (góc trên bên phải) cho biết ai đã góp phần tạo nên mod này.", "раздел авторы (справа вверху) показывает, кто помогал создавать мод." },
             { "export copies your tuning as json, import loads it back.", "exportar copia tu configuración como json, importar la vuelve a cargar.", "xuất sẽ sao chép cấu hình của bạn dưới dạng json, nhập sẽ tải lại.", "экспорт копирует вашу настройку как json, импорт загружает её обратно." },
             { "you're all set", "todo listo", "bạn đã sẵn sàng", "всё готово" },
             { "that's everything.", "eso es todo.", "đó là tất cả.", "это всё." },
@@ -4172,8 +4159,6 @@ finally {
         / static_cast<float>(GRADIENT_THEME_COUNT - 1);
     constexpr float THEME_LABEL_Y = 161.f;
 
-    constexpr float CREDITS_CARD_WIDTH = 452.f;
-    constexpr float CREDITS_CARD_HEIGHT = 380.f;
     constexpr float SETTINGS_ROW_Y[4] = { 344.f, 296.f, 248.f, 200.f };
     // mobile adds the shadow toggle row, so the same four settings rows plus the toggle
     // pack into slightly shorter rows to keep clear of the theme strip and config buttons
@@ -4433,13 +4418,23 @@ finally {
     bool lightSurface();
     bool frostedLightSurface();
 
+    // the rows of the glass styles are much brighter than the classic ones, so the greys that
+    // work on a dark classic row sink into them: they get lighter with the surface under them
+    float textShade(float classic, float glass, float frosted) {
+        switch (uiStyle()) {
+            case UiStyle::Frosted: return frosted;
+            case UiStyle::Glass: return glass;
+            default: return classic;
+        }
+    }
+
     ccColor3B softTextColor() {
         // only the light-milk frosted surface needs dark text (scaled-down white would land
         // mid-grey on it); dark frosted keeps the normal light text colours
         if (uiStyle() == UiStyle::Frosted && frostedLightSurface()) {
             return color3(42, 46, 58);
         }
-        return blendTextColor(0.68f);
+        return blendTextColor(textShade(0.68f, 0.8f, 0.9f));
     }
 
     ccColor3B logTextColor() {
@@ -4453,7 +4448,7 @@ finally {
         if (uiStyle() == UiStyle::Frosted && frostedLightSurface()) {
             return color3(64, 72, 88);
         }
-        return blendTextColor(0.46f);
+        return blendTextColor(textShade(0.46f, 0.62f, 0.74f));
     }
 
     bool lightSurface() {
@@ -4784,6 +4779,48 @@ finally {
     }
 
     // end of the smooth shapes
+
+    // a value on a spring: it runs past its target, swings back and settles
+    struct Spring {
+        float value = 0.f;
+        float velocity = 0.f;
+
+        // false once it rests. the limit is how far past the target it may swing
+        bool step(float target, float stiffness, float damping, float dt, float limit, float rest) {
+            if (value == target && velocity == 0.f) {
+                return false;
+            }
+            int const steps = std::max(1, static_cast<int>(std::ceil(dt * 240.f)));
+            float const slice = dt / static_cast<float>(steps);
+            for (int index = 0; index < steps; ++index) {
+                velocity += ((target - value) * stiffness - velocity * damping) * slice;
+                value += velocity * slice;
+                // far enough past the target: turn around here. only the speed is taken away, so
+                // a target that changes in the middle of a swing never makes it jump
+                if ((value - target) * velocity > 0.f && std::abs(value - target) > limit) {
+                    velocity = 0.f;
+                }
+            }
+            if (std::abs(target - value) < rest && std::abs(velocity) < rest * 12.f) {
+                value = target;
+                velocity = 0.f;
+            }
+            return true;
+        }
+    };
+
+    // a small, soft bounce back to its own size
+    void jiggleNode(CCNode* node) {
+        if (!node) {
+            return;
+        }
+        node->stopAllActions();
+        node->runAction(CCSequence::create(
+            CCEaseOut::create(CCScaleTo::create(0.09f, 1.03f), 2.f),
+            CCEaseInOut::create(CCScaleTo::create(0.12f, 1.f), 2.f),
+            nullptr
+        ));
+    }
 
     // The logo ships as a single lavender app icon. Tinting it in a shader keeps
     // one PNG but lets it follow the active theme (including a live theme switch or
@@ -5209,11 +5246,11 @@ finally {
             "const float A = 0.7; const float B = 2.3; const float C = 5.2; const float D = 6.9; const float FPOW = 1.0;\n"
             "const float NOISE = 0.0;\n" // grain removed: clean iOS glass
             "const float GLOW_WEIGHT = 0.3; const float GLOW_BIAS = 0.0; const float GLOW_EDGE0 = 0.06; const float GLOW_EDGE1 = 0.0;\n"
+            // the same measure as along the straight sides, so the corner joins them without a step.
+            // dividing by the slope instead jumped at the join and showed as a square in each corner
             "float sdSuperellipse(vec2 p, float n, float r) {\n"
             "  vec2 a = abs(p);\n"
-            "  float num = pow(a.x, n) + pow(a.y, n) - pow(r, n);\n"
-            "  float den = n * sqrt(pow(a.x, 2.0 * n - 2.0) + pow(a.y, 2.0 * n - 2.0)) + 0.00001;\n"
-            "  return num / den;\n"
+            "  return pow(pow(a.x, n) + pow(a.y, n), 1.0 / n) - r;\n"
             "}\n"
             "float sdShape(vec2 p) {\n"
             "  vec2 q = abs(p) - (u_size * 0.5 - vec2(u_radius));\n"
@@ -5862,6 +5899,21 @@ finally {
         return CCRect(CONTENT_X + 352.f, 33.f, 88.f, 30.f);
     }
 
+    constexpr float BUTTON_ICON_SIZE = 16.f;
+
+    // centers an icon and the text next to it in a button as one group
+    void placeIconLabel(CCRect const& rect, CCSprite* icon, CCLabelBMFont* label) {
+        constexpr float GAP = 6.f;
+        float const iconWidth = icon ? BUTTON_ICON_SIZE + GAP : 0.f;
+        fitLabelToWidth(label, rect.size.width - iconWidth - 18.f);
+        float const labelWidth = label->getContentSize().width * label->getScale();
+        float const left = rect.getMidX() - (iconWidth + labelWidth) * 0.5f;
+        if (icon) {
+            icon->setPosition(CCPoint(left + BUTTON_ICON_SIZE * 0.5f, rect.getMidY()));
+        }
+        label->setPosition(CCPoint(left + iconWidth + labelWidth * 0.5f, rect.getMidY()));
+    }
+
     CCRect stageRenameRect() {
         return CCRect(CONTENT_RIGHT - 170.f, STAGE_NAME_Y - 16.f, 170.f, 32.f);
     }
@@ -6017,24 +6069,6 @@ finally {
         return CCRect(card.getMinX() + 8.f, card.getMinY() + 10.f, card.size.width - 16.f, card.size.height - 78.f);
     }
 
-    CCRect creditsRect() {
-        return CCRect(CONTENT_RIGHT - 88.f, SETTINGS_HEADER_Y - 12.f, 88.f, 24.f);
-    }
-
-    CCRect creditsCardRect() {
-        return CCRect(
-            (DECK_WIDTH - CREDITS_CARD_WIDTH) * 0.5f,
-            (DECK_HEIGHT - CREDITS_CARD_HEIGHT) * 0.5f,
-            CREDITS_CARD_WIDTH,
-            CREDITS_CARD_HEIGHT
-        );
-    }
-
-    CCRect creditsCloseRect() {
-        auto card = creditsCardRect();
-        return CCRect(card.getMaxX() - 46.f, card.getMaxY() - 46.f, 30.f, 30.f);
-    }
-
     CCRect configButtonRect(int index) {
         float const x = CONTENT_X + static_cast<float>(index) * (CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP);
         return CCRect(x, CONFIG_BUTTON_Y - CONFIG_BUTTON_HEIGHT * 0.5f, CONFIG_BUTTON_WIDTH, CONFIG_BUTTON_HEIGHT);
@@ -6096,9 +6130,15 @@ finally {
     }
 
     CCRect modListRect() {
-        // under the config buttons: next to the terminal button, or the whole line without it
+        // under the config buttons and as wide as one of them: next to the terminal button, or in
+        // its place without it
         float const left = isTerminalButtonShown() ? TERMINAL_X + TERMINAL_WIDTH + CONFIG_BUTTON_GAP : CONTENT_X;
-        return CCRect(left, TERMINAL_Y, CONTENT_RIGHT - left, TERMINAL_HEIGHT);
+        return CCRect(left, TERMINAL_Y, CONFIG_BUTTON_WIDTH, TERMINAL_HEIGHT);
+    }
+
+    CCRect modListSwitchRect() {
+        auto const rect = modListRect();
+        return CCRect(rect.getMaxX() - 32.f, rect.getMidY() - 7.f, 24.f, 14.f);
     }
 
     CCRect terminalRect() {
@@ -6756,7 +6796,6 @@ finally {
         }), TF_CUSTOM, false, TF_CUSTOM, TF_SLIDER });
         steps.push_back({ tr("settings tab"), -1, build({
             "pick a theme to change the panel colors.",
-            "credits (top right) shows who helped make this.",
             "export copies your tuning as json, import loads it back.",
         }), TF_TAB2, true, TF_SWATCHES, TF_CONFIG });
         steps.push_back({ tr("pick your style"), 2, build({
@@ -6948,7 +6987,6 @@ finally {
             OrbAuto,
             ReplayTutorial,
             CheckUpdates,
-            Credits,
             ModeIcon,
             ModeIconAdd,
             StageAdd,
@@ -6969,8 +7007,6 @@ finally {
         void buildDeck();
         void applyTab();
         void applyTheme(int index);
-        void buildCreditsLayer();
-        void closeCreditsLayer();
         void buildLogLayer();
         void closeLogLayer();
         void exportConfig();
@@ -7108,6 +7144,8 @@ finally {
         bool m_tutClosing = false;
         float m_tabIndY = -1.f;
         float m_tabIndVel = 0.f;
+        // how far the panel has popped open
+        Spring m_deckPop{ 1.f, 0.f };
         float m_tabGrab = 0.f;
         float m_tabSlotMix[TAB_COUNT] = { -1.f, -1.f, -1.f, -1.f, -1.f };
         float m_tabLabelBaseScale[TAB_COUNT] = { 1.f, 1.f, 1.f, 1.f, 1.f };
@@ -7146,7 +7184,11 @@ finally {
         CCLabelBMFont* m_shadowToggleValueLabel = nullptr;
         CCSprite* m_shadowToggleIcon = nullptr;
         CCLabelBMFont* m_modListLabel = nullptr;
-        CCLabelBMFont* m_modListValueLabel = nullptr;
+        CCDrawNode* m_modListSwitch = nullptr;
+        // where the knob is: 0 is off, 1 is on. below 0 it has not been placed yet
+        float m_modListSwitchMix = -1.f;
+        float m_modListSwitchVel = 0.f;
+        void drawModListSwitch();
         void toggleModListEntry();
         CCLabelBMFont* m_settingsNameLabels[SETTINGS_CELL_COUNT] = {};
         CCSprite* m_settingsIcons[SETTINGS_CELL_COUNT] = {};
@@ -7182,8 +7224,6 @@ finally {
         CCNode* m_exportButton = nullptr;
         CCNode* m_tutorialButton = nullptr;
         CCNode* m_updateButton = nullptr;
-        CCNode* m_creditsButton = nullptr;
-        CCNode* m_creditsLayer = nullptr;
         CCNode* m_logLayer = nullptr;
         CCNode* m_logExpandButton = nullptr;
         CCLabelBMFont* m_logViewLines[LOG_VIEW_ROW_COUNT] = {};
@@ -7223,6 +7263,8 @@ finally {
         CCTouch* m_panelTouch = nullptr;
         float m_stageSelX = 0.f;
         float m_stageSelW = 0.f;
+        float m_stageSelVelX = 0.f;
+        float m_stageSelVelW = 0.f;
         float m_stageSelTargetX = 0.f;
         float m_stageSelTargetW = 0.f;
         int m_stageSelSlot = -1;
@@ -7407,7 +7449,7 @@ finally {
         m_shadowToggleValueLabel = nullptr;
         m_shadowToggleIcon = nullptr;
         m_modListLabel = nullptr;
-        m_modListValueLabel = nullptr;
+        m_modListSwitch = nullptr;
         m_settingsHintLabel = nullptr;
         m_settingsBar = nullptr;
         m_themeSwatches = nullptr;
@@ -7417,8 +7459,6 @@ finally {
         m_exportButton = nullptr;
         m_tutorialButton = nullptr;
         m_updateButton = nullptr;
-        m_creditsButton = nullptr;
-        m_creditsLayer = nullptr;
         m_logExpandButton = nullptr;
         m_logLayer = nullptr;
         m_logViewTitleLabel = nullptr;
@@ -7856,6 +7896,8 @@ finally {
             if (auto* tickInput = TextInput::create(CCSize(TICK_VALUE_W - 6.f, STAGE_INPUT_H), uiText(tr("ticks")), panelBodyFont())) {
                 tickInput->setFontScale(0.72f * getUIFontScale());
                 tickInput->setPlaceholderScale(0.62f * getUIFontScale());
+                // the panel draws the field itself, the box of the input sat on top of it
+                tickInput->hideBG();
                 tickInput->setFilter("0123456789");
                 tickInput->setMaxCharCount(3);
                 tickInput->setPosition(CCPoint(valueRect.getMidX(), valueRect.getMidY()));
@@ -7885,6 +7927,7 @@ finally {
         if (auto* renameInput = TextInput::create(CCSize(stageRenameRect().size.width, STAGE_INPUT_H), uiText(tr("rename")), panelBodyFont())) {
             renameInput->setFontScale(0.72f * getUIFontScale());
             renameInput->setPlaceholderScale(0.62f * getUIFontScale());
+            renameInput->hideBG();
             renameInput->setFilter(STAGE_NAME_CHARS);
             renameInput->setMaxCharCount(STAGE_NAME_MAX);
             renameInput->setPosition(CCPoint(stageRenameRect().getMidX(), stageRenameRect().getMidY()));
@@ -7904,29 +7947,21 @@ finally {
             m_deck->addChild(renameInput, 4);
             m_renameInput = renameInput;
         }
-        if (auto* addLabel = makeLabel(tr("+ custom"), false, 0.62f, accentColor())) {
-            auto addRect = customAddRect();
-            fitLabelToWidth(addLabel, addRect.size.width - 36.f);
-            addLabel->setPosition(CCPoint(addRect.getMidX() + 14.f, addRect.getMidY()));
-            if (auto* icon = makePanelIcon("plus.png"_spr, 18.f, accentColor())) {
-                float const labelWidth = addLabel->getContentSize().width * addLabel->getScale();
-                icon->setPosition(CCPoint(addLabel->getPositionX() - labelWidth * 0.5f - 23.f, addRect.getMidY()));
+        if (auto* addLabel = makeLabel(tr("custom"), false, 0.62f, accentColor())) {
+            if (auto* icon = makePanelIcon("plus.png"_spr, BUTTON_ICON_SIZE, accentColor())) {
                 m_deck->addChild(icon, 3);
                 m_customAddIcon = icon;
             }
+            placeIconLabel(customAddRect(), m_customAddIcon, addLabel);
             m_deck->addChild(addLabel, 3);
             m_customAddLabel = addLabel;
         }
         if (auto* removeLabel = makeLabel(tr("remove"), false, 0.62f, warningColor())) {
-            auto removeRect = customRemoveRect();
-            fitLabelToWidth(removeLabel, removeRect.size.width - 36.f);
-            removeLabel->setPosition(CCPoint(removeRect.getMidX() + 14.f, removeRect.getMidY()));
-            if (auto* icon = makePanelIcon("trash-2.png"_spr, 18.f, warningColor())) {
-                float const labelWidth = removeLabel->getContentSize().width * removeLabel->getScale();
-                icon->setPosition(CCPoint(removeLabel->getPositionX() - labelWidth * 0.5f - 23.f, removeRect.getMidY()));
+            if (auto* icon = makePanelIcon("trash-2.png"_spr, BUTTON_ICON_SIZE, warningColor())) {
                 m_deck->addChild(icon, 3);
                 m_customRemoveIcon = icon;
             }
+            placeIconLabel(customRemoveRect(), m_customRemoveIcon, removeLabel);
             m_deck->addChild(removeLabel, 3);
             m_customRemoveLabel = removeLabel;
         }
@@ -8007,21 +8042,17 @@ finally {
             }
         }
 
-        if (auto* name = makeLabel(tr("geode mod list"), false, 0.54f, softTextColor())) {
+        if (auto* name = makeLabel(tr("appear in geode modlist"), false, 0.54f, softTextColor())) {
             auto rect = modListRect();
-            fitLabelToWidth(name, 190.f);
+            fitLabelToWidth(name, modListSwitchRect().getMinX() - rect.getMinX() - 16.f);
             name->setAnchorPoint(CCPoint(0.f, 0.5f));
-            name->setPosition(CCPoint(rect.getMinX() + 14.f, rect.getMidY()));
+            name->setPosition(CCPoint(rect.getMinX() + 10.f, rect.getMidY()));
             m_deck->addChild(name, 3);
             m_modListLabel = name;
         }
-        if (auto* value = makeLabel("", false, 0.54f, accentColor())) {
-            auto rect = modListRect();
-            value->setAnchorPoint(CCPoint(1.f, 0.5f));
-            value->setPosition(CCPoint(rect.getMaxX() - 14.f, rect.getMidY()));
-            m_deck->addChild(value, 3);
-            m_modListValueLabel = value;
-        }
+        m_modListSwitch = makeDrawNode();
+        m_deck->addChild(m_modListSwitch, 3);
+        drawModListSwitch();
 
         m_themeSwatches = makeDrawNode();
         m_deck->addChild(m_themeSwatches, 1);
@@ -8125,10 +8156,9 @@ finally {
         }
         for (int cell = SETTINGS_STEP_CELL_COUNT; cell < SETTINGS_CELL_COUNT; ++cell) {
             auto rect = settingsCellRect(cell);
-            if (auto* icon = makePanelIcon("chevron-down.png"_spr, 20.f, faintTextColor())) {
+            if (auto* icon = makePanelIcon("chevron-down.png"_spr, 20.f, softTextColor())) {
                 icon->setPosition(CCPoint(rect.getMaxX() - 20.f, rect.getMidY()));
-                icon->setColor(faintTextColor());
-                icon->setOpacity(160);
+                icon->setOpacity(220);
                 m_deck->addChild(icon, 3);
                 m_settingsChevronIcons[cell - SETTINGS_STEP_CELL_COUNT] = icon;
             }
@@ -8136,8 +8166,8 @@ finally {
 
         m_importButton = makeDeckButton(m_deck, configButtonRect(0), tr("import"), false, false, SETTINGS_BUTTON_SCALE, false, "download.png"_spr, 14.f);
         m_exportButton = makeDeckButton(m_deck, configButtonRect(1), tr("export"), false, false, SETTINGS_BUTTON_SCALE, false, "upload.png"_spr, 14.f);
-        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, true, "graduation-cap.png"_spr, 14.f);
-        m_updateButton = makeDeckButton(m_deck, configButtonRect(3), tr("update"), false, false, SETTINGS_BUTTON_SCALE, true, "sparkles.png"_spr, 14.f);
+        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, false, "graduation-cap.png"_spr, 14.f);
+        m_updateButton = makeDeckButton(m_deck, configButtonRect(3), tr("update"), false, false, SETTINGS_BUTTON_SCALE, false, "sparkles.png"_spr, 14.f);
 
         m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
         if (m_configStatusLabel) {
@@ -8335,35 +8365,6 @@ finally {
             m_orbAutoLabel = autoLabel;
         }
 
-        {
-            auto rect = creditsRect();
-            auto* button = CCNode::create();
-            button->setContentSize(CCSize(rect.size.width, rect.size.height));
-            button->setAnchorPoint(CCPoint(0.5f, 0.5f));
-            button->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
-            auto* back = makeDrawNode();
-            drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, panelTint(6), panelTint(18), 1.f);
-            button->addChild(back);
-            float labelWidth = 0.f;
-            CCLabelBMFont* creditsLabel = makeLabel(tr("credits"), false, SETTINGS_BUTTON_SCALE, softTextColor());
-            if (creditsLabel) {
-                fitLabelToWidth(creditsLabel, rect.size.width - 34.f);
-                labelWidth = creditsLabel->getContentSize().width * creditsLabel->getScale();
-            }
-            float const labelCenterX = rect.size.width * 0.5f + 10.f;
-            if (creditsLabel) {
-                creditsLabel->setPosition(CCPoint(labelCenterX, rect.size.height * 0.5f));
-                button->addChild(creditsLabel);
-            }
-            if (auto* icon = makePanelIcon("users.png"_spr, 14.f, softTextColor())) {
-                float const iconX = labelCenterX - labelWidth * 0.5f - 13.f;
-                icon->setPosition(CCPoint(std::max(iconX, 10.f), rect.size.height * 0.5f));
-                button->addChild(icon);
-            }
-            m_deck->addChild(button, 4);
-            m_creditsButton = button;
-        }
-
         applyTab();
         buildTutorialLayer();
         // recorded here, not by the caller: every surface above chose its alphas from this.
@@ -8414,19 +8415,14 @@ finally {
         m_logViewDragging = false;
         m_tabIndY = -1.f;
         // remember open modal sheets across the rebuild: removeAllChildren below
-        // would otherwise silently dump the user out of the expanded log/credits
-        bool const wasCreditsOpen = m_creditsLayer != nullptr;
+        // would otherwise silently dump the user out of the expanded log
         bool const wasLogOpen = m_logLayer != nullptr;
         float const savedLogViewScroll = m_logViewScroll;
-        m_creditsLayer = nullptr;
         m_logLayer = nullptr;
         m_deck->removeAllChildrenWithCleanup(true);
         buildDeck();
         layout();
         refresh();
-        if (wasCreditsOpen) {
-            buildCreditsLayer();
-        }
         if (wasLogOpen) {
             buildLogLayer();
             m_logViewScroll = savedLogViewScroll;
@@ -8434,12 +8430,6 @@ finally {
         }
         if (m_isOpen) {
             m_deck->setVisible(true);
-        }
-        // a credits sheet built flat is rebuilt frosted once its backdrop lands
-        if (glass::surfaceNeedsRebuild() && wasCreditsOpen) {
-            glass::notePainted(m_glassSurfacePainted, m_glassBackdropPainted);
-            closeCreditsLayer();
-            buildCreditsLayer();
         }
     }
 
@@ -8621,160 +8611,6 @@ finally {
         // no explicit rebuild: the four color listeners queue one coalesced rebuild
     }
 
-    void AfterflowOverlay::buildCreditsLayer() {
-        if (!m_deck || m_creditsLayer) {
-            return;
-        }
-        auto const card = creditsCardRect();
-        float const width = card.size.width;
-        float const height = card.size.height;
-
-        m_creditsLayer = CCNode::create();
-        m_creditsLayer->setContentSize(CCSize(DECK_WIDTH, DECK_HEIGHT));
-        m_deck->addChild(m_creditsLayer, 40);
-
-        bool const glassSheet = getUIGlass() && glass::programsReady();
-        if (auto* shade = makeDrawNode()) {
-            // in glass mode the sheet keeps some of the frosted backdrop, so the shade stays light
-            shade->drawRect(
-                CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT),
-                color4(4, 5, 8, glassSheet ? 120 : 196),
-                0.f,
-                color4(0, 0, 0, 0)
-            );
-            m_creditsLayer->addChild(shade, 0);
-        }
-
-        auto* sheet = CCNode::create();
-        sheet->setPosition(card.origin);
-        // opening settle: sheets grow a hair into place instead of popping in
-        sheet->setScale(0.94f);
-        sheet->runAction(CCEaseBackOut::create(CCScaleTo::create(0.24f, 1.f)));
-        m_creditsLayer->addChild(sheet, 1);
-
-        if (auto* glow = makeDrawNode()) {
-            drawSheetGlow(glow, width, height);
-            sheet->addChild(glow, 0);
-        }
-
-        if (auto* back = makeDrawNode()) {
-            if (glassSheet) {
-                // the credits sheet is glass as well, so the deck stays visible through it
-                drawCurvedRect(
-                    back,
-                    CCRect(0.f, 0.f, width, height),
-                    14.f,
-                    color4(getUISurfaceColor(), lightSurface() ? 228 : 210),
-                    color4(accentColor(), 96),
-                    1.f
-                );
-            }
-            else {
-                drawCurvedRect(
-                    back,
-                    CCRect(0.f, 0.f, width, height),
-                    14.f,
-                    color4(getUISurfaceColor(), 252),
-                    color4(accentColor(), 96),
-                    1.f
-                );
-            }
-            back->drawSegment(
-                CCPoint(20.f, height - 92.f),
-                CCPoint(width - 20.f, height - 92.f),
-                1.f,
-                panelTint(24)
-            );
-            sheet->addChild(back, 1);
-        }
-
-        if (auto* title = makeLabel(tr("credits"), true, 0.88f, accentColor())) {
-            title->setAnchorPoint(CCPoint(0.f, 0.5f));
-            title->setPosition(CCPoint(22.f, height - 38.f));
-            sheet->addChild(title, 2);
-        }
-        if (auto* subtitle = makeLabel(tr("afterflow - who put it together"), false, 0.44f, faintTextColor())) {
-            subtitle->setAnchorPoint(CCPoint(0.f, 0.5f));
-            subtitle->setPosition(CCPoint(22.f, height - 64.f));
-            sheet->addChild(subtitle, 2);
-        }
-
-        {
-            auto close = creditsCloseRect();
-            CCPoint local(close.getMinX() - card.getMinX(), close.getMinY() - card.getMinY());
-            auto* closeBack = makeDrawNode();
-            drawCurvedRect(closeBack, CCRect(0.f, 0.f, close.size.width, close.size.height), 6.f,
-                panelTint(10), panelTint(34), 1.f);
-            closeBack->setPosition(local);
-            sheet->addChild(closeBack, 2);
-            if (auto* x = makeLabel("x", false, 0.58f, softTextColor())) {
-                x->setPosition(CCPoint(close.size.width * 0.5f, close.size.height * 0.5f));
-                closeBack->addChild(x);
-            }
-        }
-
-        struct CreditRow {
-            char const* badge;
-            char const* name;
-            // std::string, not char const*: the roles are translated at build time, and a
-            // pointer into tr()'s temporary dangles the moment the row initializer ends
-            std::string role;
-        };
-        CreditRow const rows[4] = {
-            { "fl", "flsyze", tr("creator of afterflow + original ui") },
-            { "br", "bare", tr("the liquid glass style - port of the community fork") },
-            { "sa", "Sir Abraham Creakstopher the second", tr("baller.w21 - mobile support and a ton of stuff") },
-            { "lg", "Legion", tr("nyxx6_1 - a ton of ideas") },
-        };
-        float const rowX = 20.f;
-        float const rowW = width - 40.f;
-        float const rowH = 54.f;
-        float const rowGap = 8.f;
-        float const rowBottom = 24.f;
-        for (int index = 0; index < 4; ++index) {
-            float const y = rowBottom + static_cast<float>(3 - index) * (rowH + rowGap);
-            CCRect const rect(rowX, y, rowW, rowH);
-            auto* rowBack = makeDrawNode();
-            if (!rowBack) {
-                continue;
-            }
-            drawCurvedRect(rowBack, rect, 9.f, panelTint(8), panelTint(22), 1.f);
-            CCPoint const badge(rect.getMinX() + 30.f, rect.getMidY());
-            drawDisc(rowBack, badge, 13.f, color4(accentColor(), 46), 1.f, color4(accentColor(), 190));
-            rowBack->drawSegment(
-                CCPoint(rect.getMinX() + 0.5f, rect.getMinY() + 12.f),
-                CCPoint(rect.getMinX() + 0.5f, rect.getMaxY() - 12.f),
-                2.f,
-                color4(accentColor(), 170)
-            );
-            sheet->addChild(rowBack, 2);
-
-            if (auto* badgeLabel = makeLabel(rows[index].badge, false, 0.42f, accentColor())) {
-                badgeLabel->setPosition(badge);
-                sheet->addChild(badgeLabel, 3);
-            }
-            if (auto* name = makeLabel(rows[index].name, false, 0.6f, logTextColor())) {
-                name->setAnchorPoint(CCPoint(0.f, 0.5f));
-                name->setPosition(CCPoint(rect.getMinX() + 56.f, rect.getMidY() + 9.f));
-                fitLabelToWidth(name, rect.size.width - 76.f);
-                sheet->addChild(name, 3);
-            }
-            if (auto* role = makeLabel(rows[index].role, false, 0.4f, softTextColor())) {
-                role->setAnchorPoint(CCPoint(0.f, 0.5f));
-                role->setPosition(CCPoint(rect.getMinX() + 56.f, rect.getMidY() - 10.f));
-                fitLabelToWidth(role, rect.size.width - 76.f);
-                sheet->addChild(role, 3);
-            }
-        }
-    }
-
-    void AfterflowOverlay::closeCreditsLayer() {
-        if (m_creditsLayer) {
-            m_creditsLayer->removeFromParentAndCleanup(true);
-            m_creditsLayer = nullptr;
-        }
-    }
-
     void AfterflowOverlay::buildLogLayer() {
         if (!m_deck || m_logLayer) {
             return;
@@ -8949,6 +8785,9 @@ finally {
 
         layoutTabLabels();
         bool const switchedPage = m_isOpen && previousTab >= 0 && previousTab != m_activeTab && !m_tabDragActive;
+        if (switchedPage && targetSlot >= 0 && targetSlot < TAB_COUNT) {
+            jiggleNode(m_tabSlots[targetSlot]);
+        }
         m_lastAppliedTab = m_activeTab;
         if (m_pageTitleLabel) {
             // the title of the card always reads the page that is open, and it stays inside
@@ -9055,7 +8894,6 @@ finally {
         if (m_exportButton) { m_exportButton->setVisible(showSettings); }
         if (m_tutorialButton) { m_tutorialButton->setVisible(showSettings); }
         if (m_updateButton) { m_updateButton->setVisible(showSettings); }
-        if (m_creditsButton) { m_creditsButton->setVisible(showSettings); }
         if (m_configStatusLabel) { m_configStatusLabel->setVisible(showSettings); }
         for (int i = 0; i < SETTINGS_CELL_COUNT; ++i) {
             if (m_settingsNameLabels[i]) { m_settingsNameLabels[i]->setVisible(showSettings); }
@@ -9073,7 +8911,7 @@ finally {
             if (m_settingsThemeLabels[i]) { m_settingsThemeLabels[i]->setVisible(showSettings); }
         }
         if (m_modListLabel) { m_modListLabel->setVisible(showSettings); }
-        if (m_modListValueLabel) { m_modListValueLabel->setVisible(showSettings); }
+        if (m_modListSwitch) { m_modListSwitch->setVisible(showSettings); }
         if (m_shadowToggleLabel) { m_shadowToggleLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleValueLabel) { m_shadowToggleValueLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleIcon) { m_shadowToggleIcon->setVisible(showSettings && isMobileHost()); }
@@ -9172,6 +9010,8 @@ finally {
             if (!m_isOpen || m_activeTab != 1) {
                 m_stageSelX = m_stageSelTargetX;
                 m_stageSelW = m_stageSelTargetW;
+                m_stageSelVelX = 0.f;
+                m_stageSelVelW = 0.f;
             }
             for (int index = 0; index < stageCount; ++index) {
                 auto slot = stageSlotRect(index);
@@ -9308,15 +9148,15 @@ finally {
             drawBar(0, STAGE_BAR_ALL_Y, live);
             drawBar(1, STAGE_BAR_WAVE_Y, live);
 
+            // a field lights up its edge while it is being typed in
+            auto drawField = [&](CCRect const& rect, bool isEditing) {
+                drawCurvedRect(m_stageTrack, rect, 10.f, panelTint(10), isEditing ? color4(accentColor(), 220) : panelTint(28), isEditing ? 1.4f : 1.f);
+            };
+            if (isCustomSelected) {
+                drawField(stageRenameRect(), m_editingRow == RENAME_ROW);
+            }
             for (int row = 0; row < 2; ++row) {
-                drawCurvedRect(
-                    m_stageTrack,
-                    tickValueRect(row),
-                    10.f,
-                    panelTint(10),
-                    panelTint(28),
-                    1.f
-                );
+                drawField(tickValueRect(row), m_editingRow == row);
                 if (m_tickValueLabels[row]) {
                     int ticks = row == 0 ? shownAll : shownWave;
                     m_tickValueLabels[row]->setScale(0.62f * getUIFontScale());
@@ -9396,8 +9236,6 @@ finally {
                 m_customAddLabel->setVisible(showStageTab);
                 if (m_customAddIcon) {
                     m_customAddIcon->setOpacity(canAddCustom ? 255 : 90);
-                    float const labelWidth = m_customAddLabel->getContentSize().width * m_customAddLabel->getScale();
-                    m_customAddIcon->setPosition(CCPoint(m_customAddLabel->getPositionX() - labelWidth * 0.5f - 23.f, customAddRect().getMidY()));
                     m_customAddIcon->setVisible(showStageTab);
                 }
             }
@@ -9414,8 +9252,6 @@ finally {
             if (m_customRemoveLabel) {
                 m_customRemoveLabel->setVisible(showStageTab && isCustomSelected);
                 if (m_customRemoveIcon) {
-                    float const labelWidth = m_customRemoveLabel->getContentSize().width * m_customRemoveLabel->getScale();
-                    m_customRemoveIcon->setPosition(CCPoint(m_customRemoveLabel->getPositionX() - labelWidth * 0.5f - 23.f, customRemoveRect().getMidY()));
                     m_customRemoveIcon->setVisible(showStageTab && isCustomSelected);
                 }
             }
@@ -9723,11 +9559,6 @@ finally {
             m_settingsValueLabels[3]->setString(uiText(tr(uiLanguageName(uiLanguage()))).c_str());
             m_settingsValueLabels[3]->setColor(accentColor());
         }
-        if (m_modListValueLabel) {
-            bool const isHidden = isHiddenFromModList();
-            m_modListValueLabel->setString(uiText(tr(isHidden ? "hidden" : "shown")).c_str());
-            m_modListValueLabel->setColor(isHidden ? accentColor() : faintTextColor());
-        }
         if (m_shadowToggleLabel) {
             bool const shadowOn = mobileShadowToggleEnabled();
             m_shadowToggleLabel->setVisible(isMobileHost() && m_activeTab == 2);
@@ -9740,7 +9571,7 @@ finally {
             if (m_shadowToggleValueLabel) {
                 m_shadowToggleValueLabel->setVisible(isMobileHost() && m_activeTab == 2);
                 m_shadowToggleValueLabel->setString(uiText(tr(shadowOn ? "on" : "off")).c_str());
-                m_shadowToggleValueLabel->setColor(shadowOn ? accentColor() : faintTextColor());
+                m_shadowToggleValueLabel->setColor(shadowOn ? accentColor() : onSurfaceStrong());
             }
         }
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
@@ -9955,14 +9786,12 @@ finally {
 
         m_deck->stopAllActions();
         m_deck->setVisible(true);
-        m_deck->setScale(m_deckScale * 0.85f);
+        // animTick lets it spring open from here
+        m_deckPop = { 0.88f, 0.f };
+        m_deck->setScale(m_deckScale * m_deckPop.value);
         CCPoint const deckHome = m_deck->getPosition();
         m_deck->setPosition(CCPoint(deckHome.x, deckHome.y - 8.f));
-        m_deck->runAction(CCSpawn::create(
-            CCEaseBackOut::create(CCScaleTo::create(0.34f, m_deckScale)),
-            CCEaseBackOut::create(CCMoveTo::create(0.34f, deckHome)),
-            nullptr
-        ));
+        m_deck->runAction(CCEaseBackOut::create(CCMoveTo::create(0.34f, deckHome)));
 
         if (m_tutorialStep < 0 && !Mod::get()->getSavedValue<bool>(TUTORIAL_DONE_KEY, false)) {
             startTutorial();
@@ -9998,7 +9827,6 @@ finally {
         m_tabDragSlot = -1;
         m_tabDragActive = false;
         m_tabIndVel = 0.f;
-        closeCreditsLayer();
         closeLogLayer();
         endTickEdit();
         g_stageKeyCapture = false;
@@ -10214,7 +10042,7 @@ finally {
     }
 
     bool AfterflowOverlay::handleScrollWheel(float y) {
-        if (!m_isOpen || !m_deck || m_tutorialStep >= 0 || m_creditsLayer) {
+        if (!m_isOpen || !m_deck || m_tutorialStep >= 0) {
             return false;
         }
         float const steps = std::clamp(y, -3.f, 3.f);
@@ -10260,11 +10088,6 @@ finally {
             CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
             if (m_tutorialStep >= 0) {
                 m_pressedTarget = tutorialHit(deckPoint);
-                m_pressedStageSlot = -1;
-                return true;
-            }
-            if (m_creditsLayer) {
-                m_pressedTarget = HitTarget::None;
                 m_pressedStageSlot = -1;
                 return true;
             }
@@ -10429,7 +10252,7 @@ finally {
             return;
         }
 
-        if (m_tutorialStep >= 0 || m_creditsLayer || m_logLayer) {
+        if (m_tutorialStep >= 0 || m_logLayer) {
             return;
         }
 
@@ -10632,14 +10455,6 @@ finally {
         if (!m_isOpen) {
             restorePressed();
             m_pressedTarget = HitTarget::None;
-            return;
-        }
-
-        if (m_creditsLayer) {
-            CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
-            if (creditsCloseRect().containsPoint(deckPoint) || !creditsCardRect().containsPoint(deckPoint)) {
-                closeCreditsLayer();
-            }
             return;
         }
 
@@ -11281,11 +11096,13 @@ finally {
         float const center = m_tabIndY >= 0.f ? m_tabIndY : m_tabIndCenterTarget;
         float const grab = std::clamp(m_tabGrab, 0.f, 1.f);
         float const grow = 2.2f * grab;
+        // it stretches along the way while it moves fast, like a drop
+        float const stretch = std::min(std::abs(m_tabIndVel) * 0.006f, 4.f);
         CCRect const wash(
-            8.f - grow,
-            center - TAB_HIT_HEIGHT * 0.5f - grow,
-            TAB_SLOT_WIDTH + grow * 2.f,
-            TAB_HIT_HEIGHT + grow * 2.f
+            8.f - grow + stretch * 0.35f,
+            center - TAB_HIT_HEIGHT * 0.5f - grow - stretch * 0.5f,
+            TAB_SLOT_WIDTH + grow * 2.f - stretch * 0.7f,
+            TAB_HIT_HEIGHT + grow * 2.f + stretch
         );
         if (getUIGlass()) {
             bool const frosted = uiStyle() == UiStyle::Frosted;
@@ -11372,6 +11189,16 @@ finally {
         }
         dt = std::min(dt, 0.05f);
         stepSnow(dt);
+
+        if (m_modListSwitch && m_activeTab == 2) {
+            float const target = isHiddenFromModList() ? 0.f : 1.f;
+            Spring knob{ m_modListSwitchMix, m_modListSwitchVel };
+            if (knob.step(target, 380.f, 28.f, dt, 0.06f, 0.004f)) {
+                m_modListSwitchMix = knob.value;
+                m_modListSwitchVel = knob.velocity;
+                drawModListSwitch();
+            }
+        }
 
         if (getUIGlass()) {
             // the panel is open all the time in this tick, so a build that failed once (the
@@ -11462,26 +11289,11 @@ finally {
         bool indicatorDirty = false;
         if (!m_tabDragActive && m_tabIndY >= 0.f) {
             float const target = m_tabIndCenterTarget;
-            if (std::abs(target - m_tabIndY) > 0.02f || std::abs(m_tabIndVel) > 0.4f) {
-                // slightly underdamped spring: a quick glide with a tiny settle, never a wedge
-                constexpr float stiffness = 260.f;
-                constexpr float damping = 26.f;
-                int const steps = std::max(1, static_cast<int>(std::ceil(dt / (1.f / 120.f))));
-                float const h = dt / static_cast<float>(steps);
-                for (int step = 0; step < steps; ++step) {
-                    float const accel = (target - m_tabIndY) * stiffness - m_tabIndVel * damping;
-                    m_tabIndVel += accel * h;
-                    m_tabIndY += m_tabIndVel * h;
-                }
-                if (std::abs(target - m_tabIndY) < 0.05f && std::abs(m_tabIndVel) < 0.8f) {
-                    m_tabIndY = target;
-                    m_tabIndVel = 0.f;
-                }
-                indicatorDirty = true;
-            }
-            else if (m_tabIndY != target) {
-                m_tabIndY = target;
-                m_tabIndVel = 0.f;
+            Spring indicator{ m_tabIndY, m_tabIndVel };
+            // however long the way was, it only swings a little past the tab it lands on
+            if (indicator.step(target, 280.f, 24.f, dt, 3.f, 0.06f)) {
+                m_tabIndY = indicator.value;
+                m_tabIndVel = indicator.velocity;
                 indicatorDirty = true;
             }
         }
@@ -11507,26 +11319,25 @@ finally {
         bool barsMoving = false;
         bool stageSelMoving = false;
         if (m_activeTab == 1 && m_stageSelW > 0.f && m_stageSelSlot >= 0) {
-            float const dx = m_stageSelTargetX - m_stageSelX;
-            float const dw = m_stageSelTargetW - m_stageSelW;
-            if (std::abs(dx) > 0.05f || std::abs(dw) > 0.05f) {
-                // critically damped glide, no overshoot or pop
-                float const k = 1.f - std::exp(-18.f * dt);
-                m_stageSelX += dx * k;
-                m_stageSelW += dw * k;
-                if (std::abs(m_stageSelTargetX - m_stageSelX) < 0.08f
-                    && std::abs(m_stageSelTargetW - m_stageSelW) < 0.08f) {
-                    m_stageSelX = m_stageSelTargetX;
-                    m_stageSelW = m_stageSelTargetW;
-                }
-                stageSelMoving = true;
-            }
+            Spring slide{ m_stageSelX, m_stageSelVelX };
+            Spring width{ m_stageSelW, m_stageSelVelW };
+            bool const isSliding = slide.step(m_stageSelTargetX, 320.f, 27.f, dt, 2.5f, 0.08f);
+            bool const isResizing = width.step(m_stageSelTargetW, 320.f, 27.f, dt, 2.f, 0.08f);
+            stageSelMoving = isSliding || isResizing;
+            m_stageSelX = slide.value;
+            m_stageSelVelX = slide.velocity;
+            m_stageSelW = width.value;
+            m_stageSelVelW = width.velocity;
         }
         if (m_activeTab == 1 && (stageSelMoving || (barsMoving && !m_draggingSlider))) {
             refresh();
         }
 
         tutorialFrame(dt);
+
+        if (m_deckPop.step(1.f, 300.f, 23.f, dt, 0.015f, 0.0004f) && m_deck) {
+            m_deck->setScale(m_deckScale * m_deckPop.value);
+        }
     }
 
     void AfterflowOverlay::beginTickEdit(int row) {
@@ -11657,9 +11468,6 @@ finally {
                 return HitTarget::ModeTicksAuto;
             }
         }
-        if (m_activeTab == 2 && creditsRect().containsPoint(point)) {
-            return HitTarget::Credits;
-        }
         if (m_activeTab == 2) {
             if (m_terminalButton && isMobileHost() && terminalRect().containsPoint(point) && m_terminalButton->isVisible()) {
                 return HitTarget::Terminal;
@@ -11733,9 +11541,6 @@ finally {
                 }
             }
         }
-        if (m_activeTab == 2 && creditsRect().containsPoint(point)) {
-            return HitTarget::Credits;
-        }
         if (m_activeTab == 1) {
             if (desktopControlsActive() && stageKeyRect().containsPoint(point)) {
                 return HitTarget::StageKey;
@@ -11793,7 +11598,6 @@ finally {
             case HitTarget::ExportConfig: return m_exportButton;
             case HitTarget::ReplayTutorial: return m_tutorialButton;
             case HitTarget::CheckUpdates: return m_updateButton;
-            case HitTarget::Credits: return m_creditsButton;
             case HitTarget::Tab:
                 // the pill/grab highlight is the tab press feedback; scaling the whole
                 // slot node read as a scale pop, so the rail no longer squashes
@@ -11813,8 +11617,7 @@ finally {
     void AfterflowOverlay::restorePressed() {
         glass::release();
         if (m_pressedNode) {
-            m_pressedNode->stopAllActions();
-            m_pressedNode->runAction(CCEaseOut::create(CCScaleTo::create(0.09f, 1.f), 2.f));
+            jiggleNode(m_pressedNode);
             m_pressedNode = nullptr;
         }
     }
@@ -11911,11 +11714,6 @@ finally {
 
         if (target == HitTarget::ReplayTutorial) {
             startTutorial();
-            return;
-        }
-
-        if (target == HitTarget::Credits) {
-            buildCreditsLayer();
             return;
         }
 
@@ -12050,6 +11848,41 @@ finally {
         }
     }
 
+    // on while afterflow is in geode's mod list
+    void AfterflowOverlay::drawModListSwitch() {
+        if (!m_modListSwitch) {
+            return;
+        }
+        if (m_modListSwitchMix < 0.f) {
+            m_modListSwitchMix = isHiddenFromModList() ? 0.f : 1.f;
+        }
+        m_modListSwitch->clear();
+        float const mix = m_modListSwitchMix;
+        auto const track = modListSwitchRect();
+        float const radius = track.size.height * 0.5f;
+        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
+        drawCurvedRectFlat(m_modListSwitch, track, radius, panelTint(26), panelTint(90), 1.f);
+        drawGradientRoundedFill(
+            m_modListSwitch,
+            track,
+            radius,
+            accentColor(),
+            gradientThemeActive() ? secondaryColor() : accentColor(),
+            static_cast<int>(std::lround(255.f * std::clamp(mix, 0.f, 1.f)))
+        );
+        float const travel = track.size.width - track.size.height;
+        CCPoint const knob(track.getMinX() + radius + travel * mix, track.getMidY());
+        float const stretch = 1.f + std::min(std::abs(m_modListSwitchVel) * 0.015f, 0.15f);
+        drawCurvedRectFlat(
+            m_modListSwitch,
+            CCRect(knob.x - 5.f * stretch, knob.y - 5.f / stretch, 10.f * stretch, 10.f / stretch),
+            5.f,
+            color4(mixColor(softTextColor(), onAccentColor(), mix), 255),
+            none,
+            0.f
+        );
+    }
+
     void AfterflowOverlay::toggleModListEntry() {
         bool const hide = !isHiddenFromModList();
         if (hide && !canOpenPanel()) {
@@ -12059,14 +11892,6 @@ finally {
         Mod::get()->setSavedValue(HIDE_FROM_MOD_LIST, hide);
         (void)Mod::get()->saveData();
         refresh();
-        if (hide) {
-            auto const wayIn = isMobileHost() ? tr("the afterflow button") : panelKey();
-            AfterflowAlert::open(
-                tr("hidden from the mod list"),
-                trFormat(tr("afterflow keeps working. to show it again, open this panel with {0} and tap geode mod list in settings."), wayIn),
-                tr("ok")
-            );
-        }
     }
 
     void AfterflowOverlay::setConfigStatus(std::string const& text, bool ok, float seconds) {

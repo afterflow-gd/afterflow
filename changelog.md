@@ -1,3 +1,18 @@
+# v2.30.12
+## Changed
+- Opening the menu, switching tabs, picking a stage and pressing buttons now end with a small, soft bounce.
+- The Geode mod list setting is now a small on and off switch next to the terminal button, called appear in geode modlist. Hiding Afterflow no longer opens a message.
+- Grey text is lighter in the glass and frosted styles, so it is easier to read.
+- The tutorial and update buttons look like the import and export buttons next to them.
+- The icon and text of the custom and remove buttons are centered, and custom has one plus sign instead of two.
+
+## Fixed
+- The number boxes on the stage page had a second, square box on top. They and the rename field are now one rounded box, with an edge that lights up while you type.
+- Faint dark squares in the corners of the panel in the glass and frosted styles.
+
+## Removed
+- The credits page.
+
 # v2.30.11
 ## Added
 - The version number next to the Afterflow title.
