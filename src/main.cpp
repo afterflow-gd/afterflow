@@ -14832,6 +14832,7 @@ class $modify(BufPlayLayer, PlayLayer) {
     static void onModify(auto& self) {
         (void)self.setHookPriority("PlayLayer::destroyPlayer", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayLayer::playEndAnimationToPos", MOD_HOOK_PRIORITY);
+        (void)self.setHookPriority("PlayLayer::playGravityEffect", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayLayer::pauseGame", MOD_HOOK_PRIORITY);
         (void)self.setHookPriority("PlayLayer::resume", MOD_HOOK_PRIORITY);
     }
@@ -14991,6 +14992,16 @@ class $modify(BufPlayLayer, PlayLayer) {
             return;
         }
         PlayLayer::playEndAnimationToPos(targetPosition);
+    }
+
+    // gravity portals and orbs call this on the real layer directly, outside of
+    // flipGravity and its suppressed effects: without this gate a ghost reaching a
+    // portal draws the full-screen gravity lines before the real player gets there
+    void playGravityEffect(bool shouldFlip) {
+        if (state.isSimulating) {
+            return;
+        }
+        PlayLayer::playGravityEffect(shouldFlip);
     }
 };
 
